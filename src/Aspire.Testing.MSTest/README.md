@@ -123,7 +123,7 @@ The attribute compares the reported status code against the expected one and set
 
 | Method | Description |
 |---|---|
-| `WithResource(name, schemePreference?, endpointName?)` | Registers a named `HttpClient` for the resource. In standalone mode, also waits for the resource to reach `Running` and resolves its endpoint. |
+| `WithResource(name, schemePreference?, endpointName?)` | Registers a named `HttpClient` for the resource. In standalone mode, also waits for the resource to become healthy and resolves its endpoint. |
 | `WithActivitySource(name)` | Registers an OpenTelemetry activity source so test spans appear in the Aspire dashboard. |
 | `WithStandaloneBuilder(factory)` | Provides the async factory that creates the `IDistributedApplicationTestingBuilder` for standalone mode. |
 | `ConfigureStandaloneBuilder(configure)` | Further configures the testing builder in standalone mode (e.g. reading configuration after the AppHost code runs). |

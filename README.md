@@ -1,6 +1,8 @@
 # Aspire
 
-This solution demonstrates Aspire hosting setups with custom extensions.
+This solution targets Aspire 17.0 and .NET 10. It demonstrates Aspire hosting setups with custom extensions where the platform does not provide equivalent functionality.
+
+Install the matching [Aspire CLI](https://aspire.dev/get-started/install-cli/) before building or running the AppHosts.
 
 ## Aspire.Testing.MSTest
 

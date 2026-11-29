@@ -21,16 +21,6 @@ jobs:
         with:
           dotnet-version: '10.x'
 
-      - name: Update Aspire AppHost SDK references
-        run: |
-          LATEST=$(curl -s "https://api.nuget.org/v3-flatcontainer/aspire.apphost.sdk/index.json" \
-            | python3 -c "import json,sys; vs=json.load(sys.stdin)['versions']; print(next(v for v in reversed(vs) if '-' not in v))")
-          echo "Latest Aspire.AppHost.Sdk: $LATEST"
-          grep -rl 'Aspire\.AppHost\.Sdk' --include='*.csproj' | while read -r csproj; do
-            echo "Updating Aspire AppHost SDK in: $csproj"
-            sed -i -E "s|Sdk=\"Aspire\.AppHost\.Sdk/[^\"]+\"|Sdk=\"Aspire.AppHost.Sdk/$LATEST\"|g" "$csproj"
-          done
-
       - name: Update centrally-managed package versions
         run: |
           # Walk every PackageVersion entry in Directory.Packages.props and update it to the
@@ -49,7 +39,7 @@ jobs:
 
           pattern = re.compile(r'Include="([^"]+)"\s+Version="([^"]+)"')
 
-          def latest_version(package_id: str) -> str | None:
+          def latest_version(package_id: str, current_version: str) -> str | None:
               url = f"https://api.nuget.org/v3-flatcontainer/{package_id.lower()}/index.json"
               try:
                   with urllib.request.urlopen(url, timeout=30) as resp:
@@ -59,6 +49,9 @@ jobs:
                   print(f"::warning::Could not resolve latest version for '{package_id}': {exc}")
                   return None
               stable = [v for v in versions if "-" not in v]
+              if package_id.startswith(("Microsoft.AspNetCore.", "Microsoft.Extensions.")) or package_id == "System.Security.Cryptography.Pkcs":
+                  major = current_version.split(".")[0]
+                  stable = [v for v in stable if v.split(".")[0] == major]
               return stable[-1] if stable else None
 
           def replace(match: re.Match) -> str:
@@ -67,7 +60,7 @@ jobs:
                   print(f"Skipping {package_id}; version is pinned ({current_version})")
                   return match.group(0)
 
-              latest = latest_version(package_id)
+              latest = latest_version(package_id, current_version)
               if latest and latest != current_version:
                   print(f"Updating {package_id} from {current_version} to {latest} in {props_path}")
                   return f'Include="{package_id}" Version="{latest}"'
@@ -79,15 +72,17 @@ jobs:
               f.write(content)
           PY
 
-      - name: Validate restore
+      - name: Install matching Aspire CLI
         run: |
-          # Updating package versions independently does not check cross-package
-          # dependency constraints (e.g. Microsoft.AspNetCore.OpenApi requiring
-          # Microsoft.OpenApi >= 2.12.0 && < 3.0.0). A bad bump previously merged
-          # to main (see PR #18) because nothing validated restore before the
-          # automated PR was created. Fail the workflow here instead of proposing a
-          # PR that won't build.
-          find . -name "*.csproj" -print0 | xargs -0 -n1 dotnet restore
+          VERSION=$(python3 -c 'import xml.etree.ElementTree as ET; print(next(p.attrib["Version"] for p in ET.parse("Directory.Packages.props").iter("PackageVersion") if p.attrib["Include"] == "Aspire.Hosting.AppHost"))')
+          curl -fsSL https://aspire.dev/install.sh | bash -s -- --version "$VERSION" --skip-path
+          echo "$HOME/.aspire/bin" >> "$GITHUB_PATH"
+
+      - name: Validate restore and build
+        run: |
+          aspire --version
+          dotnet restore Aspire.slnx
+          dotnet build Aspire.slnx --no-restore
 
       - name: Commit changes
         id: commit
@@ -124,7 +119,6 @@ jobs:
             gh pr create \
               --title "chore: update dependencies" \
               --body "Automated dependency update:
-          - Updated Aspire AppHost SDK versions via NuGet API
           - Updated centrally-managed NuGet package versions in Directory.Packages.props (pinned/bracketed versions left untouched)" \
               --base "$BASE_BRANCH" \
               --head automated/update-dependencies \

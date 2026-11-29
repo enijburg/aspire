@@ -1,0 +1,33 @@
+name: Validate
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+      - name: Install matching Aspire CLI
+        run: |
+          VERSION=$(python3 -c 'import xml.etree.ElementTree as ET; print(next(p.attrib["Version"] for p in ET.parse("Directory.Packages.props").iter("PackageVersion") if p.attrib["Include"] == "Aspire.Hosting.AppHost"))')
+          curl -fsSL https://aspire.dev/install.sh | bash -s -- --version "$VERSION" --skip-path
+          echo "$HOME/.aspire/bin" >> "$GITHUB_PATH"
+      - name: Restore and build
+        run: |
+          aspire --version
+          dotnet restore Aspire.slnx
+          dotnet build Aspire.slnx --no-restore
+      - name: Run integration tests
+        run: |
+          dotnet dev-certs https
+          dotnet test playground/JwtAuth/JwtAuth.Tests/JwtAuth.Tests.csproj --no-build

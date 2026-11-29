@@ -8,8 +8,8 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.AddServiceDefaults();
 
 var dtsConnectionString =
-    builder.Configuration.GetValue<string>("DURABLE_TASK_SCHEDULER_CONNECTION_STRING")
-    ?? throw new InvalidOperationException("DURABLE_TASK_SCHEDULER_CONNECTION_STRING is not set");
+    builder.Configuration.GetConnectionString("taskhub")
+    ?? throw new InvalidOperationException("ConnectionStrings:taskhub is not set");
 
 builder.Services.AddDurableTaskWorker(workerBuilder =>
 {

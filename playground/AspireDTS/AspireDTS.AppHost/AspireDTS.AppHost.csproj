@@ -1,4 +1,4 @@
-<Project Sdk="Aspire.AppHost.Sdk/13.6.4">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -6,15 +6,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AspireUseCliBundle>true</AspireUseCliBundle>
+    <!-- DTS hosting APIs remain experimental in Aspire 17. -->
+    <NoWarn>$(NoWarn);ASPIREDURABLETASK001</NoWarn>
     <UserSecretsId>c3d4e5f6-a7b8-9012-cdef-012345678902</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
+    <PackageReference Include="Aspire.Hosting.Azure.Functions" />
     <PackageReference Include="Aspire.Hosting.SqlServer" />
     <PackageReference Include="MessagePack" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" />
-    <ProjectReference Include="..\AspireDTS.Worker\AspireDTS.Worker.csproj" />
-    <ProjectReference Include="..\AspireDTS.Client\AspireDTS.Client.csproj" />
   </ItemGroup>
 
 </Project>

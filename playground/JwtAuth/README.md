@@ -34,14 +34,14 @@ The AppHost creates a shared development JWT authority (`dev-jwt`) and distribut
 | **JwtAuth.ApiTwo** | Minimal API with `/products`, `/products/{id}`, and `/me` endpoints, protected by `[Authorize(Roles = "api-two")]`. |
 | **JwtAuth.Tests** | MSTest integration tests that run against both APIs using pre-minted JWTs. Supports both AppHost-orchestrated and standalone execution via `AspireIntegrationTestHost`. |
 | **JwtAuth.ServiceDefaults** | Shared Aspire service defaults (OpenTelemetry, resilience, service discovery). |
-| **Aspire.Hosting.DevJwt** | Reusable library providing the `AddSharedDevJwtAuthority`, `AddJwtProject`, `WithSharedDevJwt`, `WithNewDevJwtToken`, `WithCurrentDevJwtToken`, and `WithDevJwtProfileToken` extension methods, plus the dashboard "Generate JWT" command with named profile support. |
+| **Aspire.Hosting.DevJwt** | Reusable library providing the `AddSharedDevJwtAuthority`, `WithSharedDevJwt`, `WithNewDevJwtToken`, `WithCurrentDevJwtToken`, and `WithDevJwtProfileToken` extension methods, plus the dashboard "Generate JWT" command with named profile support. |
 | **Aspire.Testing.MSTest** | Reusable library providing `AspireIntegrationTestHost` — an `IHost` implementation with a fluent builder API for Aspire integration tests. Supports dual-mode execution (AppHost-orchestrated and standalone). |
 
 ## How JWT Authentication Works
 
 1. **Key generation** — `AddSharedDevJwtAuthority()` checks the AppHost's user-secrets for a signing key (`DevJwt:SigningKey`). If none exists, a 256-bit HMAC-SHA256 key is generated and persisted automatically.
 
-2. **Environment variable injection** — `WithSharedDevJwt(devJwt)` (or the shorthand `AddJwtProject`) injects these environment variables into each service:
+2. **Environment variable injection** — `WithSharedDevJwt(devJwt)` injects these environment variables into each service:
 
    | Variable | Example value |
    |---|---|
@@ -96,13 +96,8 @@ _testHost = await AspireIntegrationTestHost.CreateBuilder()
     .WithResource("api-two")
     .WithActivitySource(TracedTestMethodAttribute.TestActivitySource.Name)
     .WithServiceDefaults(builder => builder.AddServiceDefaults())
-    .WithStandaloneBuilder(async () =>
-    {
-        var appHostAssembly = Assembly.Load("JwtAuth.AppHost");
-        var entryPointType = appHostAssembly.EntryPoint?.DeclaringType
-            ?? throw new InvalidOperationException("...");
-        return await DistributedApplicationTestingBuilder.CreateAsync(entryPointType, []);
-    })
+    .WithStandaloneBuilder(() =>
+        DistributedApplicationTestingBuilder.CreateAsync<JwtAuth.AppHost.AppHostMarker>())
     .ConfigureStandaloneBuilder(builder =>
     {
         standaloneSigningKey = builder.Configuration[SharedDevJwtAuthority.DefaultSigningKeySecret];
@@ -114,12 +109,11 @@ await _testHost.StartAsync();
 
 | Builder method | Purpose |
 |---|---|
-| `WithResource(name)` | Registers a named `HttpClient` for the resource. In standalone mode, also waits for the resource to reach `Running` and resolves its endpoint. |
+| `WithResource(name)` | Registers a named `HttpClient` for the resource. In standalone mode, also waits for the resource to become healthy and resolves its endpoint. |
 | `WithActivitySource(name)` | Registers an OpenTelemetry activity source so test spans appear in the Aspire dashboard. |
 | `WithServiceDefaults(cb)` | Applies Aspire service defaults (service discovery, resilience, OTLP) — only in AppHost mode. |
 | `WithStandaloneBuilder(factory)` | Provides the factory that creates the `IDistributedApplicationTestingBuilder` for standalone mode. |
 | `ConfigureStandaloneBuilder(cb)` | Further configures the testing builder in standalone mode (e.g. reading config after the AppHost code runs). |
-| `ConfigureHostBuilder(cb)` | Applies additional configuration to the lightweight `IHost` builder in both modes. |
 | `BuildAsync()` | Returns a configured but not-yet-started `AspireIntegrationTestHost`. |
 
 Since `AspireIntegrationTestHost` implements `IHost`, consumers use `_testHost.Services` directly and call `StartAsync()`/`StopAsync()`/`DisposeAsync()` following the standard host contract.
@@ -261,10 +255,13 @@ Profiles survive across AppHost restarts because they are stored in user-secrets
 // apphost.cs
 var devJwt = builder.AddSharedDevJwtAuthority();
 
-var apiOne = builder.AddJwtProject<Projects.JwtAuth_ApiOne>("api-one", devJwt);
-var apiTwo = builder.AddJwtProject<Projects.JwtAuth_ApiTwo>("api-two", devJwt);
+var apiOne = builder.AddDotnetProject("api-one", "../JwtAuth.ApiOne/JwtAuth.ApiOne.csproj")
+    .WithSharedDevJwt(devJwt);
+var apiTwo = builder.AddDotnetProject("api-two", "../JwtAuth.ApiTwo/JwtAuth.ApiTwo.csproj")
+    .WithSharedDevJwt(devJwt);
 
-builder.AddProject<Projects.JwtAuth_Tests>("tests")
+builder.AddDotnetProject("tests", "../JwtAuth.Tests/JwtAuth.Tests.csproj")
+    .WithSharedDevJwt(devJwt)
     .WithCurrentDevJwtToken(devJwt)
     .WithNewDevJwtToken(devJwt, name: "api-one-user", subject: "api-one-user", roles: ["api-one"])
     .WithNewDevJwtToken(devJwt, name: "both-user", subject: "both-user", roles: ["api-one", "api-two"])
@@ -281,4 +278,4 @@ builder.AddProject<Projects.JwtAuth_Tests>("tests")
 ## Prerequisites
 
 - .NET 10 SDK
-- Aspire AppHost SDK 13.2.0
+- Aspire CLI 17.0
