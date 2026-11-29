@@ -123,7 +123,7 @@ The attribute compares the reported status code against the expected one and set
 
 | Method | Description |
 |---|---|
-| `WithResource(name, schemePreference?, endpointName?)` | Registers a named `HttpClient` for the resource. In standalone mode, also waits for the resource to reach `Running` and resolves its endpoint. |
+| `WithResource(name, schemePreference?, endpointName?)` | Registers a named `HttpClient` for the resource. In standalone mode, also waits for the resource to become healthy and resolves its endpoint. |
 | `WithActivitySource(name)` | Registers an OpenTelemetry activity source so test spans appear in the Aspire dashboard. |
 | `WithStandaloneBuilder(factory)` | Provides the async factory that creates the `IDistributedApplicationTestingBuilder` for standalone mode. |
 | `ConfigureStandaloneBuilder(configure)` | Further configures the testing builder in standalone mode (e.g. reading configuration after the AppHost code runs). |
@@ -144,5 +144,5 @@ The attribute compares the reported status code against the expected one and set
 
 - [Aspire.Hosting.Testing](https://www.nuget.org/packages/Aspire.Hosting.Testing) — `IDistributedApplicationTestingBuilder` and `DistributedApplicationTestingBuilder`
 - [Microsoft.Extensions.Hosting](https://www.nuget.org/packages/Microsoft.Extensions.Hosting) — `IHost`, `IHostApplicationBuilder`
-- [MSTest](https://www.nuget.org/packages/MSTest) — `TestMethodAttribute`, `TestContext`
+- [MSTest.TestFramework](https://www.nuget.org/packages/MSTest.TestFramework) — `TestMethodAttribute` and test framework types, without test runner or adapter dependencies
 - [OpenTelemetry.Extensions.Hosting](https://www.nuget.org/packages/OpenTelemetry.Extensions.Hosting) — Activity source and tracing registration

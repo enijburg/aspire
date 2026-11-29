@@ -97,28 +97,6 @@ public static partial class SharedDevJwtExtensions
         });
     }
 
-    /// <summary>
-    /// Adds a project resource and wires up the shared JWT bearer environment variables in a single call.
-    /// </summary>
-    /// <typeparam name="TProject">The project metadata type.</typeparam>
-    /// <param name="builder">The distributed application builder.</param>
-    /// <param name="name">The resource name for the project.</param>
-    /// <param name="authority">The shared development JWT authority resource builder.</param>
-    /// <returns>A resource builder for the added project.</returns>
-    public static IResourceBuilder<ProjectResource> AddJwtProject<TProject>(
-        this IDistributedApplicationBuilder builder,
-        string name,
-        IResourceBuilder<DevJwtAuthorityResource> authority)
-        where TProject : IProjectMetadata, new()
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentNullException.ThrowIfNull(authority);
-
-        return builder
-            .AddProject<TProject>(name)
-            .WithSharedDevJwt(authority);
-    }
-
     /// <param name="resource">The resource builder to configure.</param>
     /// <typeparam name="T">The resource type.</typeparam>
     extension<T>(IResourceBuilder<T> resource) where T : IResourceWithEnvironment

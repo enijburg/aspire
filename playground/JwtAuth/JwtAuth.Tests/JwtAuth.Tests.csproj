@@ -7,6 +7,7 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <EnableMSTestRunner>true</EnableMSTestRunner>
+    <OutputType>Exe</OutputType>
     <!-- Suppress XML doc warnings in test project -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>

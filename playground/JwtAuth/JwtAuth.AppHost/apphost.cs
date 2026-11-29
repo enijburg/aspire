@@ -4,10 +4,12 @@ var builder = DistributedApplication.CreateBuilder(args);
 
 var devJwt = builder.AddSharedDevJwtAuthority();
 
-var apiOne = builder.AddJwtProject<Projects.JwtAuth_ApiOne>("api-one", devJwt);
-var apiTwo = builder.AddJwtProject<Projects.JwtAuth_ApiTwo>("api-two", devJwt);
+var apiOne = builder.AddDotnetProject("api-one", "../JwtAuth.ApiOne/JwtAuth.ApiOne.csproj")
+    .WithSharedDevJwt(devJwt);
+var apiTwo = builder.AddDotnetProject("api-two", "../JwtAuth.ApiTwo/JwtAuth.ApiTwo.csproj")
+    .WithSharedDevJwt(devJwt);
 
-builder.AddProject("tests", @"..\JwtAuth.Tests\JwtAuth.Tests.csproj")
+builder.AddDotnetProject("tests", "../JwtAuth.Tests/JwtAuth.Tests.csproj")
     .WithSharedDevJwt(devJwt)
     .WithCurrentDevJwtToken(devJwt)
     .WithNewDevJwtToken(devJwt, name: "api-one-user", subject: "api-one-user", roles: ["api-one"])

@@ -18,8 +18,7 @@ public sealed class AspireIntegrationTestHostBuilder
 
     /// <summary>
     /// Adds a resource endpoint to register a named <see cref="HttpClient"/> for.
-    /// In standalone mode the host also waits for the resource to reach the
-    /// <c>Running</c> state and resolves its endpoint.
+    /// In standalone mode the host also waits for the resource to become healthy and resolves its endpoint.
     /// </summary>
     /// <param name="name">The Aspire resource name (e.g. <c>"api-one"</c>).</param>
     /// <param name="schemePreference">

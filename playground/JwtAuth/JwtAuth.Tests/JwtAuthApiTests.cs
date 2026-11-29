@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using Aspire.Hosting.DevJwt;
@@ -42,18 +41,8 @@ public sealed class JwtAuthApiTests
             .WithResource("api-two")
             .WithActivitySource(TracedTestMethodAttribute.TestActivitySource.Name)
             .WithServiceDefaults(builder => builder.AddServiceDefaults())
-            .WithStandaloneBuilder(async () =>
-            {
-                // Load the AppHost assembly and use CreateAsync with its entry point type.
-                // CreateAsync invokes the AppHost's top-level statements, which configure
-                // the JWT authority, api-one, api-two, and tests resources on the builder.
-                var appHostAssembly = Assembly.Load("JwtAuth.AppHost");
-                var entryPointType = appHostAssembly.EntryPoint?.DeclaringType
-                    ?? throw new InvalidOperationException(
-                        "Could not find the entry point type in the JwtAuth.AppHost assembly.");
-
-                return await DistributedApplicationTestingBuilder.CreateAsync(entryPointType, []);
-            })
+            .WithStandaloneBuilder(() =>
+                DistributedApplicationTestingBuilder.CreateAsync<JwtAuth.AppHost.AppHostMarker>())
             .ConfigureStandaloneBuilder(builder =>
             {
                 // Capture the signing key that was generated/loaded by the AppHost code

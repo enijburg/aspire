@@ -86,10 +86,6 @@ public static class JwtTokenFactory
     /// Generates a cryptographically random 256-bit signing key encoded as Base64.
     /// </summary>
     /// <returns>A Base64-encoded 32-byte random key.</returns>
-    public static string GenerateSigningKey()
-    {
-        var key = new byte[32];
-        System.Security.Cryptography.RandomNumberGenerator.Fill(key);
-        return Convert.ToBase64String(key);
-    }
+    public static string GenerateSigningKey() =>
+        Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 }

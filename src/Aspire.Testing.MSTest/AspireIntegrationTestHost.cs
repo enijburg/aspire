@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using Aspire.Hosting;
-using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -210,22 +209,15 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
 
             _app = await testingBuilder.BuildAsync();
 
-            var notificationService = _app.Services
-                .GetRequiredService<ResourceNotificationService>();
-
             await _app.StartAsync();
 
-            // Wait for named resources to reach Running and resolve their endpoints.
+            // Wait for named resources to become healthy and resolve their endpoints.
             resolvedEndpoints = new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase);
             foreach (var resource in _options.Resources)
             {
-                await notificationService.WaitForResourceAsync(
-                    resource.Name, KnownResourceStates.Running);
+                await _app.ResourceNotifications.WaitForResourceHealthyAsync(resource.Name);
 
-                var endpointName = resource.EndpointName
-                    ?? DeriveEndpointName(resource.SchemePreference);
-
-                resolvedEndpoints[resource.Name] = ResolveEndpoint(resource.Name, endpointName);
+                resolvedEndpoints[resource.Name] = ResolveEndpoint(_app, resource);
             }
         }
 
@@ -292,21 +284,26 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
 
     // ─── Private helpers ─────────────────────────────────────────────────
 
-    private Uri ResolveEndpoint(string resourceName, string endpointName)
+    private static Uri ResolveEndpoint(DistributedApplication app, ResourceEndpoint resource)
     {
+        // Aspire implements HTTPS-first endpoint selection with HTTP fallback.
+        if (resource.EndpointName is null &&
+            resource.SchemePreference.StartsWith("https", StringComparison.OrdinalIgnoreCase))
+        {
+            return app.GetEndpoint(resource.Name);
+        }
+
+        // Preserve custom endpoint and HTTP-first behavior.
+        var endpointName = resource.EndpointName ?? "http";
         try
         {
-            return _app!.GetEndpoint(resourceName, endpointName);
+            return app.GetEndpoint(resource.Name, endpointName);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
-            // If the preferred endpoint is not available, try the fallback.
             var fallback = string.Equals(endpointName, "https", StringComparison.OrdinalIgnoreCase)
                 ? "http" : "https";
-            return _app!.GetEndpoint(resourceName, fallback);
+            return app.GetEndpoint(resource.Name, fallback);
         }
     }
-
-    private static string DeriveEndpointName(string schemePreference) =>
-        schemePreference.StartsWith("https", StringComparison.OrdinalIgnoreCase) ? "https" : "http";
 }

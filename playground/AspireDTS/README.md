@@ -2,7 +2,7 @@
 
 A .NET Aspire playground that demonstrates how to wire up the [Azure Durable Task Scheduler (DTS)](https://learn.microsoft.com/en-us/azure/azure-functions/durable/durable-task-scheduler/durable-task-scheduler) emulator and a SQL Server database for local development.
 
-The orchestration backend runs as a plain container (`AddContainer`) because no first-class Aspire integration for DTS exists yet. The gRPC connection string is composed dynamically from Aspire endpoint references so the worker and client receive a fully resolved address regardless of which port Aspire assigns.
+The orchestration backend uses Aspire's built-in Durable Task Scheduler integration (`AddDurableTaskScheduler`, `RunAsEmulator`, and `AddTaskHub`). Aspire injects the task hub connection string through `WithReference`; the worker and client read it using `GetConnectionString("taskhub")`.
 
 ## Architecture
 
@@ -11,13 +11,13 @@ graph LR
     subgraph AspireDTS.AppHost
         dts["dts-emulator\n(container)"]
         sql["sql\n(SQL Server)"]
-        db[(aspiradts)]
+        db[(aspiredts)]
         worker["worker\n(Worker)"]
         client["client\n(Client)"]
 
         sql --> db
-        dts -- DURABLE_TASK_SCHEDULER_CONNECTION_STRING --> worker
-        dts -- DURABLE_TASK_SCHEDULER_CONNECTION_STRING --> client
+        dts -- ConnectionStrings__taskhub --> worker
+        dts -- ConnectionStrings__taskhub --> client
         db -. WithReference .-> worker
     end
 ```
@@ -34,34 +34,25 @@ graph LR
 ## AppHost Configuration
 
 ```csharp
-// Azure Durable Task Scheduler emulator for local development
-var dts = builder.AddContainer("dts-emulator", "mcr.microsoft.com/dts/dts-emulator", "latest")
-    .WithEndpoint(name: "grpc", targetPort: 8080)
-    .WithHttpEndpoint(name: "http", targetPort: 8081)
-    .WithHttpEndpoint(name: "dashboard", targetPort: 8082)
-    .ExcludeFromManifest();
+// Aspire's built-in DTS emulator and task hub for local development.
+var dts = builder.AddDurableTaskScheduler("dts-emulator")
+    .RunAsEmulator();
+var hub = dts.AddTaskHub("taskhub")
+    .WithTaskHubName("default");
 
-var grpcEndpoint = dts.GetEndpoint("grpc");
-var dtsConnectionString = ReferenceExpression.Create(
-    $"Endpoint=http://{grpcEndpoint.Property(EndpointProperty.Host)}:{grpcEndpoint.Property(EndpointProperty.Port)};TaskHub=default;Authentication=None");
-
-// SQL Server with a persistent lifetime so data survives AppHost restarts
 var sql = builder.AddSqlServer("sql")
     .WithLifetime(ContainerLifetime.Persistent);
+var db = sql.AddDatabase("aspiredts");
 
-var db = sql.AddDatabase("aspiradts");
-
-// Worker service – receives the DTS connection string and SQL database reference
-builder.AddProject<Projects.AspireDTS_Worker>("worker")
+builder.AddDotnetProject("worker", "../AspireDTS.Worker/AspireDTS.Worker.csproj")
     .WithReference(db)
     .WaitFor(sql)
-    .WithEnvironment("DURABLE_TASK_SCHEDULER_CONNECTION_STRING", dtsConnectionString)
-    .WaitFor(dts);
+    .WithReference(hub)
+    .WaitFor(hub);
 
-// Client service – schedules orchestrations against the DTS
-builder.AddProject<Projects.AspireDTS_Client>("client")
-    .WithEnvironment("DURABLE_TASK_SCHEDULER_CONNECTION_STRING", dtsConnectionString)
-    .WaitFor(dts)
+builder.AddDotnetProject("client", "../AspireDTS.Client/AspireDTS.Client.csproj")
+    .WithReference(hub)
+    .WaitFor(hub)
     .WithExplicitStart();
 ```
 
@@ -73,7 +64,7 @@ builder.AddProject<Projects.AspireDTS_Client>("client")
 | `http` | 8081 | HTTP endpoint |
 | `dashboard` | 8082 | Built-in DTS emulator dashboard for inspecting orchestration state |
 
-The connection string is built from the resolved `grpc` endpoint host and port and includes `TaskHub=default;Authentication=None` for the emulator. `ExcludeFromManifest()` keeps the container out of the Azure deployment manifest since it is local-only.
+Aspire manages the emulator endpoints, dashboard URL, task hub name and resolved connection string. DTS hosting APIs remain experimental (`ASPIREDURABLETASK001`).
 
 ## Worker
 
@@ -123,6 +114,8 @@ On startup it schedules a `HelloOrchestrator` instance with `"World"` as input, 
 
 | Package | Used by | Purpose |
 |---|---|---|
+| `Aspire.Hosting.Azure.Functions` | AppHost | Durable Task Scheduler emulator and task hub hosting |
+| `Aspire.Hosting.Dotnet` | AppHost | Path-based .NET project hosting |
 | `Aspire.Hosting.SqlServer` | AppHost | SQL Server container hosting |
 | `Microsoft.DurableTask.Worker.AzureManaged` | Worker | DTS-native worker with `UseDurableTaskScheduler` |
 | `Microsoft.DurableTask.Client.AzureManaged` | Client | DTS-native client with `UseDurableTaskScheduler` |
@@ -131,4 +124,5 @@ On startup it schedules a `HelloOrchestrator` instance with `"World"` as input, 
 ## Prerequisites
 
 - .NET 10 SDK
+- Aspire CLI 17.0
 - Docker (for the DTS emulator and SQL Server containers)
