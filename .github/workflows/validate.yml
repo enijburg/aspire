@@ -30,4 +30,4 @@ jobs:
       - name: Run integration tests
         run: |
           dotnet dev-certs https
-          dotnet test playground/JwtAuth/JwtAuth.Tests/JwtAuth.Tests.csproj --no-build
+          dotnet test --solution Aspire.slnx --no-build

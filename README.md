@@ -4,6 +4,17 @@ This solution targets Aspire 17.0 and .NET 10. It demonstrates Aspire hosting se
 
 Install the matching [Aspire CLI](https://aspire.dev/get-started/install-cli/) before building or running the AppHosts.
 
+## Build and test
+
+Use the .NET 10 SDK or later. The repository selects Microsoft.Testing.Platform in `global.json` rather than VSTest.
+
+```powershell
+aspire --version
+dotnet restore Aspire.slnx
+dotnet build Aspire.slnx --no-restore
+dotnet test --solution Aspire.slnx --no-build
+```
+
 ## Aspire.Testing.MSTest
 
 A reusable library providing `AspireIntegrationTestHost` — an `IHost` implementation with a fluent builder API for Aspire integration tests. It supports dual-mode execution:

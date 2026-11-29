@@ -144,5 +144,5 @@ The attribute compares the reported status code against the expected one and set
 
 - [Aspire.Hosting.Testing](https://www.nuget.org/packages/Aspire.Hosting.Testing) — `IDistributedApplicationTestingBuilder` and `DistributedApplicationTestingBuilder`
 - [Microsoft.Extensions.Hosting](https://www.nuget.org/packages/Microsoft.Extensions.Hosting) — `IHost`, `IHostApplicationBuilder`
-- [MSTest](https://www.nuget.org/packages/MSTest) — `TestMethodAttribute`, `TestContext`
+- [MSTest.TestFramework](https://www.nuget.org/packages/MSTest.TestFramework) — `TestMethodAttribute` and test framework types, without test runner or adapter dependencies
 - [OpenTelemetry.Extensions.Hosting](https://www.nuget.org/packages/OpenTelemetry.Extensions.Hosting) — Activity source and tracing registration

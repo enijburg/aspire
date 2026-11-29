@@ -41,5 +41,6 @@
     <!-- Testing -->
     <PackageVersion Include="Aspire.Hosting.Testing" Version="17.0.0" />
     <PackageVersion Include="MSTest" Version="4.5.2" />
+    <PackageVersion Include="MSTest.TestFramework" Version="4.5.2" />
   </ItemGroup>
 </Project>

@@ -233,7 +233,7 @@ Every endpoint on both APIs is covered by an **authenticated** (happy-path) test
 
 **AppHost mode:** Start the AppHost (F5 or `dotnet run` from `JwtAuth.AppHost`), then trigger the `tests` resource from the Aspire dashboard. The tests will execute in-process using the MSTest runner and report results back to the dashboard.
 
-**Standalone mode:** Run the tests directly from your IDE's Test Explorer, ReSharper, or `dotnet test` from the `JwtAuth.Tests` directory. The `AspireIntegrationTestHost` will automatically detect standalone mode, build and start the AppHost's `DistributedApplication`, wait for resources, and mint tokens locally.
+**Standalone mode:** Run the tests directly from your IDE's Test Explorer, ReSharper, or `dotnet test --solution Aspire.slnx --no-build` from the repository root after building the solution. The `AspireIntegrationTestHost` will automatically detect standalone mode, build and start the AppHost's `DistributedApplication`, wait for resources, and mint tokens locally.
 
 ## Generate JWT Command and Named Profiles
 
