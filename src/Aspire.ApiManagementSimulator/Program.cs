@@ -2,11 +2,16 @@ using Aspire.ApiManagementSimulator;
 using Aspire.GatewaySimulators;
 
 InboundPolicy? policy = null;
+PolicyServices? services = null;
+try
+{
 
 await GatewayRuntime.RunAsync(args,
     options =>
     {
-        policy = InboundPolicy.Load(options.PolicyFile, options.SyntheticKeyHeader, signingKeyFile: options.JwtSigningKeyFile);
+        services = new PolicyServices(options, TimeProvider.System);
+        policy = InboundPolicy.Load(options.PolicyFile, options.SyntheticKeyHeader, signingKeyFile: options.JwtSigningKeyFile,
+            options: options, services: services);
         if (policy.BackendAddress is { } backend)
         {
             if (options.BackendAddress is not null &&
@@ -44,9 +49,11 @@ await GatewayRuntime.RunAsync(args,
                 }
             }
 
-            if (await policy!.ApplyAsync(context))
-            {
-                await next(context);
-            }
+            await policy!.ExecuteAsync(context, () => next(context));
         });
     }, PolicyPipeline.TelemetryName);
+}
+finally
+{
+    if (services is not null) await services.DisposeAsync();
+}

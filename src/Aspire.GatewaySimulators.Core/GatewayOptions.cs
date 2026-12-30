@@ -31,6 +31,30 @@ public sealed class GatewayOptions
     public string? PolicyFile { get; set; }
     /// <summary>Optional mounted Base64 signing key file resolved by an explicit JWT policy named value.</summary>
     public string? JwtSigningKeyFile { get; set; }
+    /// <summary>Nonsecret policy named values.</summary>
+    public Dictionary<string, string> NamedValues { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Mounted secret named-value files.</summary>
+    public Dictionary<string, string> NamedValueFiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Explicit allowed secondary HTTP origins and path prefixes.</summary>
+    public Dictionary<string, string> PolicyEndpoints { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Explicitly allow plaintext secondary HTTP for local tests.</summary>
+    public bool AllowInsecurePolicyHttp { get; set; }
+    /// <summary>CA bundle for policy requests, independent of the forwarding backend.</summary>
+    public string? PolicyRequestCa { get; set; }
+    /// <summary>Optional client certificate for policy requests.</summary>
+    public string? PolicyRequestCertificate { get; set; }
+    /// <summary>Optional client private key for policy requests.</summary>
+    public string? PolicyRequestKey { get; set; }
+    /// <summary>Simulated API, operation, product and subscription identifiers.</summary>
+    public Dictionary<string, string> PolicyMetadata { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Explicit development-only issuer of simulated managed identity tokens.</summary>
+    public string? ManagedIdentityIssuer { get; set; }
+    /// <summary>Simulated managed identity subject.</summary>
+    public string? ManagedIdentitySubject { get; set; }
+    /// <summary>Comma-separated allowed development token audiences.</summary>
+    public string? ManagedIdentityAudiences { get; set; }
+    /// <summary>Optional independently mounted signing key for simulated managed identity.</summary>
+    public string? ManagedIdentitySigningKeyFile { get; set; }
     /// <summary>Path prefix matched by the reverse proxy.</summary>
     public string RoutePrefix { get; set; } = "/";
     /// <summary>Backend activity timeout, in seconds.</summary>

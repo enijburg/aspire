@@ -38,6 +38,8 @@ internal sealed class PolicyPipeline
             catch
             {
                 activity?.SetStatus(ActivityStatusCode.Error);
+                var policy = PolicyContext.Get(context);
+                policy.LastError ??= new(step.Name, "PolicyExecutionFailure", "Policy execution failed.", policy.Section);
                 throw;
             }
             finally

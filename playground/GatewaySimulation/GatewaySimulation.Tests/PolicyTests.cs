@@ -114,7 +114,7 @@ public sealed class PolicyTests
 
     [TestMethod]
     [DataRow("<policies><inbound><choose /></inbound></policies>")]
-    [DataRow("<policies><outbound><set-header name='X-Test' exists-action='delete'/></outbound></policies>")]
+    [DataRow("<policies><outbound><rewrite-uri template='/unsupported'/></outbound></policies>")]
     [DataRow("<policies><inbound><set-header name='x-synthetic-key' exists-action='override'><value>spoof</value></set-header></inbound></policies>")]
     [DataRow("<policies><inbound><rewrite-uri template='@(&quot;/other&quot;)' /></inbound></policies>")]
     [DataRow("<policies><inbound><check-header name='X-Test' failed-check-httpcode='wrong'/></inbound></policies>")]

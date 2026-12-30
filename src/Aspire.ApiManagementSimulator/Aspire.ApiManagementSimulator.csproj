@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <InternalsVisibleTo Include="GatewaySimulation.Tests" />
     <ProjectReference Include="../Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
   </ItemGroup>
