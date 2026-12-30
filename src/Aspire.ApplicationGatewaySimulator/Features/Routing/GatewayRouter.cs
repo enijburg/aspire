@@ -1,0 +1,44 @@
+using Aspire.ApplicationGatewaySimulator.Features.Configuration;
+
+namespace Aspire.ApplicationGatewaySimulator.Features.Routing;
+
+internal sealed record Target(string Pool, string Settings, string? RewriteRuleSet, string? MatchedPattern);
+
+internal sealed class GatewayRouter(GatewayConfiguration configuration)
+{
+    internal KeyValuePair<string, RuleOptions>? FindListener(int port, string? host)
+    {
+        foreach (var rule in configuration.RoutingRules.OrderBy(pair => pair.Value.Priority))
+        {
+            var listener = configuration.Listeners[rule.Value.Listener];
+            if (listener.Port == port && (listener.Hosts.Length == 0 ||
+                listener.Hosts.Any(pattern => HostMatches(pattern, host ?? ""))))
+                return rule;
+        }
+        return null;
+    }
+
+    internal static bool HostMatches(string pattern, string host)
+    {
+        if (pattern.StartsWith("*.", StringComparison.Ordinal))
+            return host.Length > pattern.Length - 1 &&
+                host.EndsWith(pattern[1..], StringComparison.OrdinalIgnoreCase);
+        return string.Equals(pattern, host, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool PathMatches(string pattern, string path) =>
+        pattern.EndsWith('*') ? path.StartsWith(pattern[..^1], StringComparison.OrdinalIgnoreCase) :
+            path.Equals(pattern, StringComparison.OrdinalIgnoreCase);
+
+    internal static Target? FindTarget(RuleOptions rule, string path)
+    {
+        foreach (var pathRule in rule.Paths)
+        {
+            var pattern = pathRule.Patterns.FirstOrDefault(value => PathMatches(value, path));
+            if (pattern is not null)
+                return new(pathRule.Pool, pathRule.Settings, pathRule.RewriteRuleSet ?? rule.RewriteRuleSet, pattern);
+        }
+        return rule.Pool is not null && rule.Settings is not null ?
+            new(rule.Pool, rule.Settings, rule.RewriteRuleSet, null) : null;
+    }
+}

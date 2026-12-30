@@ -1,3 +1,4 @@
+using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.ApplicationGatewaySimulator;
 using Aspire.Hosting.ApiManagementSimulator;
 using GatewaySimulation.AppHost;
@@ -102,8 +103,54 @@ var appgw = builder.AddApplicationGatewaySimulator("appgw", dockerBuildContext: 
     .WithExternalHttpsEndpoint()
     .WaitFor(apim);
 
+// Independent Azure-compatible topology. The existing pinned gateway chain remains unchanged.
+var gatewayA = AddGatewayFixture("synthetic-gateway-a", "synthetic-a");
+var gatewayB = AddGatewayFixture("synthetic-gateway-b", "synthetic-b");
+
+var gatewayV2 = builder.AddApplicationGatewaySimulator("appgw-v2", dockerBuildContext: root)
+    .WithAzureCompatibility()
+    .WithListener("strict", Cert("appgw-v2"), Key("appgw-v2"), ["strict.synthetic.test"],
+        authentication: "Strict", enableHttp2: true)
+    .WithListenerTrust("strict", Cert("client-ca"), verifyIssuerDn: true)
+    .WithListener("pass", Cert("appgw-v2"), Key("appgw-v2"), ["pass.synthetic.test", "localhost"],
+        authentication: "Passthrough", enableHttp2: true)
+    .WithBackendDestination("primary", "a", gatewayA.GetEndpoint("https"))
+    .WithBackendDestination("primary", "b", gatewayB.GetEndpoint("https"))
+    .WithBackendDestination("secondary", "b", gatewayB.GetEndpoint("https"))
+    .WithBackendSettings("standard", timeoutSeconds: 1, sniName: "backend", probe: "ready")
+    .WithBackendSettingsTrust("standard", Cert("server-ca"))
+    .WithBackendSettings("secondary", timeoutSeconds: 1, hostSelection: "Override", hostName: "synthetic-backend.test",
+        sniName: "backend", pathOverride: "/synthetic-target/", probe: "ready")
+    .WithBackendSettingsTrust("secondary", Cert("server-ca"))
+    .WithHealthProbe("ready", "/synthetic-health", host: "backend", intervalSeconds: 1, timeoutSeconds: 2,
+        unhealthyThreshold: 1, bodyContains: "synthetic-ready")
+    .WithRewriteRuleSet("synthetic", Path.Combine(builder.AppHostDirectory, "synthetic-gateway-rewrite.json"))
+    .WithRoutingRule("strict-rule", "strict", 10, "primary", "standard", "synthetic")
+    .WithPathRule("strict-rule", 10, ["/secondary/*"], "secondary", "secondary")
+    .WithRoutingRule("pass-rule", "pass", 20, "primary", "standard", "synthetic")
+    .WithPathRule("pass-rule", 10, ["/secondary/*"], "secondary", "secondary")
+    .WithExternalHttpsEndpoint()
+    .WaitFor(gatewayA)
+    .WaitFor(gatewayB);
+
+IResourceBuilder<ContainerResource> AddGatewayFixture(string name, string instance) =>
+    builder.AddDockerfile(name, root, "playground/GatewaySimulation/GatewaySimulation.Api/Dockerfile")
+        .WithHttpsEndpoint(targetPort: 8443, name: "https", isProxied: false)
+        .WithHttpEndpoint(targetPort: 8080, name: "health")
+        .WithHttpHealthCheck("/health", endpointName: "health")
+        .WithBindMount(Cert("backend"), "/certificates/server.pem", isReadOnly: true)
+        .WithBindMount(Key("backend"), "/certificates/server.key", isReadOnly: true)
+        .WithEnvironment("Gateway__ServerCertificate", "/certificates/server.pem")
+        .WithEnvironment("Gateway__ServerKey", "/certificates/server.key")
+        .WithEnvironment("SyntheticFixture__GatewayV2", "true")
+        .WithEnvironment("SyntheticFixture__Instance", instance);
+
 builder.AddDotnetProject("tests", "../GatewaySimulation.Tests/GatewaySimulation.Tests.csproj")
     .WithReference(appgw)
+    .WithReference(gatewayV2)
+    .WithReference(gatewayA.GetEndpoint("https"))
+    .WithReference(gatewayB.GetEndpoint("https"))
+    .WaitFor(gatewayV2)
     .WithReference(apim)
     .WithReference(backend.GetEndpoint("https"))
     .WithReference(fixtures.GetEndpoint("https"))

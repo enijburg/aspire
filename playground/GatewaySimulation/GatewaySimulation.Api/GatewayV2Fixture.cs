@@ -1,0 +1,40 @@
+namespace GatewaySimulation.Api;
+
+internal static class GatewayV2Fixture
+{
+    internal static void Map(WebApplication app)
+    {
+        var healthy = 1;
+        app.MapGet("/synthetic-health", () => Volatile.Read(ref healthy) == 1
+            ? Results.Text("synthetic-ready") : Results.StatusCode(503));
+        app.MapPut("/synthetic-health/{value:int}", (int value) =>
+        {
+            Volatile.Write(ref healthy, value == 1 ? 1 : 0);
+            return Results.NoContent();
+        });
+        app.MapGet("/synthetic-slow", async (HttpContext context) =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(4), context.RequestAborted);
+            return Results.Ok();
+        });
+        app.MapGet("/{**path}", (HttpContext context) =>
+        {
+            context.Response.Headers["X-Synthetic-Response"] = "synthetic-origin";
+            return Results.Json(new
+            {
+                instance = app.Configuration["SyntheticFixture:Instance"],
+                path = context.Request.Path.Value,
+                query = context.Request.QueryString.Value,
+                host = context.Request.Host.Value,
+                protocol = context.Request.Protocol,
+                originalHost = context.Request.Headers["X-Original-Host"].ToString(),
+                originalUrl = context.Request.Headers["X-Original-URL"].ToString(),
+                trace = context.Request.Headers["X-AppGW-Trace-Id"].ToString(),
+                forwarded = context.Request.Headers["X-Forwarded-For"].ToString(),
+                verified = context.Request.Headers["X-Synthetic-Verification"].ToString(),
+                subject = context.Request.Headers["X-Synthetic-Subject"].ToString(),
+                certificateKey = context.Request.Headers["X-Synthetic-Certificate-Key"].ToString()
+            });
+        });
+    }
+}

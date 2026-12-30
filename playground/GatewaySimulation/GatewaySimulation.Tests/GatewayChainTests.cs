@@ -71,6 +71,10 @@ public sealed class GatewayChainTests
             .WithResourceClient("apim-direct", "apim", () => Handler("other-peer"))
             .WithResourceClient("backend-direct", "backend", () => Handler("other-peer"))
             .WithResourceClient("policy-fixtures", "policy-fixtures", () => Handler("apim-peer"))
+            .WithResourceClient("v2-alpha", "appgw-v2", () => Handler("alpha"))
+            .WithResourceClient("v2-anonymous", "appgw-v2", () => Handler(null))
+            .WithResourceClient("v2-a", "synthetic-gateway-a", () => Handler(null))
+            .WithResourceClient("v2-b", "synthetic-gateway-b", () => Handler(null))
             .WithResourceClient("apim-health", "apim", () => new HttpClientHandler { UseProxy = false },
                 schemePreference: "http", endpointName: "health");
 
@@ -491,6 +495,119 @@ public sealed class GatewayChainTests
             Assert.AreEqual(HttpStatusCode.NotFound, log.StatusCode);
             await Task.Delay(TimeSpan.FromMilliseconds(100), timeout.Token);
         }
+    }
+
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task GatewayV2_RewritesCertificateAndRoutesUsingRewrittenPath()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/secondary/ready", HttpStatusCode.OK);
+        using var response = await SendV2Async("v2-alpha", "strict.synthetic.test", "/switch?synthetic=original");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("synthetic-rewritten", response.Headers.GetValues("X-Synthetic-Response").Single());
+        var body = await response.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.IsNotNull(body);
+        Assert.AreEqual("synthetic-b", body["instance"]?.ToString());
+        Assert.AreEqual("/synthetic-target/rewritten", body["path"]?.ToString());
+        Assert.AreEqual("?synthetic=rewritten", body["query"]?.ToString());
+        Assert.AreEqual("synthetic-backend.test", body["host"]?.ToString());
+        Assert.AreEqual("strict.synthetic.test", body["originalHost"]?.ToString());
+        Assert.AreEqual("/switch?synthetic=original", body["originalUrl"]?.ToString());
+        Assert.AreEqual("HTTP/1.1", body["protocol"]?.ToString());
+        Assert.AreEqual("SUCCESS", body["verified"]?.ToString());
+        Assert.AreEqual("synthetic-alpha", body["certificateKey"]?.ToString());
+        Assert.IsFalse(string.IsNullOrWhiteSpace(body["trace"]?.ToString()));
+        Assert.AreNotEqual("spoof", body["trace"]?.ToString());
+        Assert.AreNotEqual("spoof", body["forwarded"]?.ToString());
+    }
+
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task GatewayV2_PassthroughDoesNotTrustSpoofedCertificateHeader()
+    {
+        await WaitForV2Async("v2-anonymous", "pass.synthetic.test", "/secondary/ready", HttpStatusCode.OK);
+        using var response = await SendV2Async("v2-anonymous", "pass.synthetic.test", "/secondary/test");
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.IsNotNull(body);
+        Assert.AreEqual("NONE", body["verified"]?.ToString());
+        Assert.AreEqual("", body["certificateKey"]?.ToString());
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_StrictListenerRejectsMissingCertificate()
+    {
+        try
+        {
+            using var response = await SendV2Async("v2-anonymous", "strict.synthetic.test", "/secondary/test");
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+        catch (HttpRequestException)
+        {
+            // Some TLS stacks reject a missing certificate before an HTTP response is possible.
+        }
+    }
+
+    [TracedTestMethod(HttpStatusCode.GatewayTimeout)]
+    public async Task GatewayV2_ResponseDeadlineReturns504()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var response = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-slow");
+        Assert.AreEqual(HttpStatusCode.GatewayTimeout, response.StatusCode);
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_ActiveHealthProbeExcludesAndRestoresMembers()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/secondary/ready", HttpStatusCode.OK);
+        using var a = _host!.CreateClient("v2-a");
+        using var b = _host!.CreateClient("v2-b");
+        try
+        {
+            using var downB = await b.PutAsync("/synthetic-health/0", null);
+            Assert.AreEqual(HttpStatusCode.NoContent, downB.StatusCode);
+            await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/secondary/ready", HttpStatusCode.BadGateway);
+            using var healthy = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready");
+            Assert.AreEqual(HttpStatusCode.OK, healthy.StatusCode);
+            var body = await healthy.Content.ReadFromJsonAsync<JsonObject>();
+            Assert.AreEqual("synthetic-a", body?["instance"]?.ToString());
+            using var downA = await a.PutAsync("/synthetic-health/0", null);
+            Assert.AreEqual(HttpStatusCode.NoContent, downA.StatusCode);
+            await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.BadGateway);
+        }
+        finally
+        {
+            using var upA = await a.PutAsync("/synthetic-health/1", null);
+            using var upB = await b.PutAsync("/synthetic-health/1", null);
+            Assert.AreEqual(HttpStatusCode.NoContent, upA.StatusCode);
+            Assert.AreEqual(HttpStatusCode.NoContent, upB.StatusCode);
+            await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/secondary/ready", HttpStatusCode.OK);
+            await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        }
+    }
+
+    private static async Task WaitForV2Async(string clientName, string host, string path, HttpStatusCode expected)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (!timeout.IsCancellationRequested)
+        {
+            using var response = await SendV2Async(clientName, host, path, timeout.Token);
+            if (response.StatusCode == expected) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(200), timeout.Token);
+        }
+        Assert.Fail($"Gateway v2 failed to reach expected status {expected}.");
+    }
+
+    private static async Task<HttpResponseMessage> SendV2Async(string clientName, string host, string path,
+        CancellationToken cancellationToken = default)
+    {
+        using var client = _host!.CreateClient(clientName);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Host = host;
+        request.Headers.Add("X-Synthetic-Certificate-Key", "spoof");
+        request.Headers.Add("X-Original-Host", "spoof");
+        request.Headers.Add("X-AppGW-Trace-Id", "spoof");
+        request.Headers.Add("X-Forwarded-For", "spoof");
+        return await client.SendAsync(request, cancellationToken);
     }
 
     private static async Task<HttpResponseMessage> SendExchangeAsync(string scenario, string? body,

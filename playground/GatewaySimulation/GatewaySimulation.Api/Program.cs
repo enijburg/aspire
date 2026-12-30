@@ -3,7 +3,8 @@ using GatewaySimulation.Api;
 
 var builder = WebApplication.CreateBuilder(args);
 var options = builder.Configuration.GetSection("Gateway").Get<GatewayOptions>() ?? new();
-if (!options.RequireClientCertificate || string.IsNullOrWhiteSpace(options.TrustedClientCertificate))
+var gatewayFixture = builder.Configuration.GetValue<bool>("SyntheticFixture:GatewayV2");
+if (!gatewayFixture && (!options.RequireClientCertificate || string.IsNullOrWhiteSpace(options.TrustedClientCertificate)))
 {
     throw new InvalidOperationException("The sample backend requires an authenticated, pinned gateway.");
 }
@@ -14,6 +15,12 @@ GatewayRuntime.ConfigureTelemetry(builder);
 
 var app = builder.Build();
 GatewayRuntime.UseHealthListener(app);
+if (gatewayFixture)
+{
+    GatewayV2Fixture.Map(app);
+    await app.RunAsync();
+    return;
+}
 app.MapGet("/identity", (HttpContext context) =>
 {
     // The sample backend authorizes against its own identity header, not the ingress name.

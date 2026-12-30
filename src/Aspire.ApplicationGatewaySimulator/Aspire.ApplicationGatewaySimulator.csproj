@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="GatewaySimulation.Tests" />
     <ProjectReference Include="../Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
   </ItemGroup>
 </Project>
