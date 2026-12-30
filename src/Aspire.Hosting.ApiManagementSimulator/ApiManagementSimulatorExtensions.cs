@@ -121,6 +121,17 @@ public static class ApiManagementSimulatorExtensions
         GatewaySimulatorHosting.Mount(resource, path, "/certificates/named-" + ConfigurationName(name),
             "NamedValueFiles__" + name);
 
+    /// <summary>Registers a local JSON schema from a read-only mount for validate-content.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicySchema(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string schemaId, string path) =>
+        GatewaySimulatorHosting.Mount(resource, path, "/certificates/schema-" + ConfigurationName(schemaId) + ".json",
+            "PolicySchemaFiles__" + schemaId);
+
+    /// <summary>Selects a registered default JSON schema for content rules without schema-id.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithDefaultPolicySchema(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string schemaId) =>
+        resource.WithEnvironment("Gateway__DefaultPolicySchema", ConfigurationName(schemaId));
+
     /// <summary>Allows a secondary request destination and exposes it as a named value.</summary>
     public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyEndpoint(
         this IResourceBuilder<ApiManagementSimulatorResource> resource, string name, EndpointReference endpoint) =>

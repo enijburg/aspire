@@ -350,6 +350,40 @@ public sealed class GatewayChainTests
         Assert.IsFalse(log.ContainsKey("requestBody"));
     }
 
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task ValidJsonContent_IsForwardedUnchanged()
+    {
+        const string payload = """{"reference":"synthetic-reference","quantity":3}""";
+        using var response = await SendExchangeAsync("validation", payload);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.AreEqual(payload, result!["body"]?.ToString());
+    }
+
+    [TracedTestMethod(HttpStatusCode.BadRequest)]
+    public async Task InvalidJsonContent_IsRejectedAndExecutesOnError()
+    {
+        using var response = await SendExchangeAsync("validation", """{"reference":"synthetic-reference","quantity":"three"}""");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.AreEqual("Synthetic policy failure", await response.Content.ReadAsStringAsync());
+        var log = await ReadLogAsync(response);
+        Assert.AreEqual("SchemaMismatch", log["reason"]?.ToString());
+        Assert.IsFalse(log.ContainsKey("requestBody"));
+    }
+
+    [TracedTestMethod(HttpStatusCode.BadRequest)]
+    public async Task OversizedJsonContent_IsRejectedByPolicyLimit()
+    {
+        var payload = "{\"reference\":\"" + new string('x', 1100) + "\",\"quantity\":3}";
+        using var response = await SendExchangeAsync("validation", payload);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        var log = await ReadLogAsync(response);
+        Assert.AreEqual("SizeExceeded", log["reason"]?.ToString());
+    }
+
     private static async Task<HttpResponseMessage> SendExchangeAsync(string scenario, string? body,
         string query = "", string access = "synthetic-access")
     {

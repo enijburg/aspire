@@ -25,6 +25,13 @@
     <set-variable name="scenario" value='@(context.Request.Headers.GetValueOrDefault("X-Test-Scenario", ""))' />
     <set-variable name="loggingEnabled" value='@("{{SyntheticLoggingEnabled}}".Equals("true", StringComparison.OrdinalIgnoreCase))' />
     <choose>
+      <when condition='@((string)context.Variables["scenario"] == "validation")'>
+        <validate-content unspecified-content-type-action="prevent" max-size="1024" size-exceeded-action="prevent"
+                          errors-variable-name="syntheticValidation">
+          <content type="application/json" validate-as="json" schema-id="synthetic-content" action="prevent" />
+        </validate-content>
+        <rewrite-uri template="/synthetic/validate" copy-unmatched-params="false" />
+      </when>
       <when condition='@((string)context.Variables["scenario"] == "exchange" || (string)context.Variables["scenario"] == "failure")'>
         <set-variable name="requestPayload" value='@(context.Request.Body?.As&lt;string&gt;(preserveContent: true) ?? "")' />
         <set-variable name="accessCode" value='@(context.Request.Headers.GetValueOrDefault("X-Synthetic-Subscription", ""))' />

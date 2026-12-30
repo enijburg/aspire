@@ -189,6 +189,62 @@ authenticated quota on failed authentication. This intentionally does not
 simulate Azure's distributed throttling approximation, subscription-scoped
 rate-limit, increment conditions, or arbitrary policy variables.
 
+## JSON content validation
+
+Register a local, read-only JSON Schema file in the AppHost:
+
+```csharp
+apim.WithPolicySchema("synthetic-content", "synthetic-content.schema.json")
+    .WithDefaultPolicySchema("synthetic-content");
+```
+
+Use the schema identifier explicitly, or omit it to use the configured default:
+
+```xml
+<validate-content unspecified-content-type-action="prevent" max-size="1024"
+                  size-exceeded-action="prevent" errors-variable-name="syntheticValidation">
+  <content type="application/json" validate-as="json"
+           schema-id="synthetic-content" action="prevent" />
+</validate-content>
+```
+
+The simulator supports JSON validation in inbound, outbound and on-error.
+Rules match the media type case insensitively without parameters. The optional
+content-type-map supports static from/to, missing-content-type-value and
+any-content-type-value mappings to declared rules. Explicit content rules
+require a JSON media type; the default schema is an explicit simulator
+configuration, not an imported API definition. Supported actions are ignore
+(skip), detect (record and continue), and prevent (record and stop).
+Prevention returns 400 for inbound or 502 for response validation, discards
+an invalid response, and executes on-error once. Validation reads the actual
+buffered body length, in addition to Content-Length; it does not consume the
+forwarding stream. The hard 1 MiB simulator capture limit applies independently
+of these actions.
+
+The schemas use JsonSchema.Net, compiled at startup. Draft 7, 2019-09 and
+2020-12 are supported with document-local, nonrecursive JSON Pointer references.
+Use schema-ref="#/components/schemas/SyntheticContent" to select a subschema
+in a registered JSON document. An unknown schema, missing reference, remote
+or recursive reference, unsupported dynamic reference or nested schema
+resource identifier fails startup. Files are limited to 128 KiB and reference
+expansion is bounded. The optional allow-additional-properties attribute
+overrides object-schema additionalProperties; property names remain case
+sensitive. JSON values are checked without coercion; duplicate property names
+and malformed JSON are rejected. Only UTF-8 identity-encoded bodies are
+validated; compressed bodies, XML/SOAP, case-insensitive property-name matching,
+expression-driven content type mappings/actions and API-import schema discovery
+are outside this subset. This uses the validator's dialect-default format
+behavior, not a guarantee of APIM format parity.
+
+The errors-variable-name variable is a request-local JSON array of bounded
+validation rule, action and direction codes. It deliberately omits payload
+values, schema names, field paths and library error text; telemetry uses the
+same sanitized codes. On prevention, LastError identifies validate-content and
+the reason. No schema is downloaded or exposed in the error response.
+
+See [Azure APIM validate-content](https://learn.microsoft.com/azure/api-management/validate-content-policy)
+for the broader service behavior.
+
 ## Request-scoped context and expressions
 
 The compiler uses Roslyn **only to parse** an allowlisted expression subset.

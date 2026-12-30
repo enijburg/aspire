@@ -35,6 +35,10 @@ public sealed class GatewayOptions
     public Dictionary<string, string> NamedValues { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Mounted secret named-value files.</summary>
     public Dictionary<string, string> NamedValueFiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Explicitly registered local JSON schema files for content validation.</summary>
+    public Dictionary<string, string> PolicySchemaFiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Optional default schema identifier when a validate-content rule omits schema-id.</summary>
+    public string? DefaultPolicySchema { get; set; }
     /// <summary>Explicit allowed secondary HTTP origins and path prefixes.</summary>
     public Dictionary<string, string> PolicyEndpoints { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Explicitly allow plaintext secondary HTTP for local tests.</summary>

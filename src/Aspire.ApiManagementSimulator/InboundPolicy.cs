@@ -19,6 +19,7 @@ internal sealed class InboundPolicy
     private readonly string? _signingKeyFile;
     private readonly PolicySettings _settings;
     private readonly PolicyExpressions _expressions;
+    private readonly PolicySchemaRegistry _schemas;
     private readonly PolicyServices? _services;
     private bool _requiresRequestBody;
     private int _policyCount;
@@ -29,6 +30,7 @@ internal sealed class InboundPolicy
         _signingKeyFile = signingKeyFile;
         _settings = new PolicySettings(options);
         _expressions = new PolicyExpressions(_settings);
+        _schemas = new PolicySchemaRegistry(options);
         _services = services;
     }
 
@@ -59,8 +61,8 @@ internal sealed class InboundPolicy
                 throw new InvalidOperationException("Unsupported or duplicate policy section.");
             policy.Compile(section.Elements(), section.Name.LocalName, pipeline, protectedHeader, nested: false);
         }
-        // Conservative capture only when a policy uses body access or copy mode.
-        policy._requiresRequestBody = policy._expressions.UsesBody || root.Descendants()
+        // Conservative capture when a policy validates or reads the request body or uses copy mode.
+        policy._requiresRequestBody |= policy._expressions.UsesBody || root.Descendants()
             .Any(element => (string?)element.Attribute("mode") == "copy");
         return policy;
     }
@@ -121,6 +123,8 @@ internal sealed class InboundPolicy
                         }
                     }
                 }
+                if (context.PolicyRejectionStatus is { } rejection && context.Section != "on-error")
+                    await HandleErrorAsync(context, buffer, rejection);
             }
             catch (Exception exception) when (exception is not OperationCanceledException && !http.RequestAborted.IsCancellationRequested)
             {
@@ -203,6 +207,10 @@ internal sealed class InboundPolicy
                     pipeline.Add("rate-limit-by-key", limit.ApplyAsync);
                     break;
                 }
+                case "validate-content" when section != "backend":
+                    if (!response) _requiresRequestBody = true;
+                    pipeline.Add("validate-content", ValidateContentPolicy.Compile(element, _schemas, response));
+                    break;
                 case "check-header" when !response:
                     pipeline.Add("check-header", CheckHeaderPolicy.Compile(element));
                     break;

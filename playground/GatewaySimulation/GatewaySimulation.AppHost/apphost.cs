@@ -73,6 +73,7 @@ var apim = builder.AddApiManagementSimulator("apim", dockerBuildContext: root)
     .WithPolicyRequestClientCertificate(Cert("apim-peer"), Key("apim-peer"))
     .WithSimulatedManagedIdentity(Key("synthetic-identity"), "synthetic-identity-issuer",
         "synthetic-gateway", "urn:synthetic:collector")
+    .WithPolicySchema("synthetic-content", Path.Combine(builder.AppHostDirectory, "synthetic-content.schema.json"))
     .WithPolicyFile(policyPath)
     .WaitFor(backend)
     .WaitFor(fixtures);

@@ -22,6 +22,7 @@ internal sealed class PolicyContext
     internal PolicyBody? RequestBody { get; set; }
     internal PolicyBody? ResponseBody { get; set; }
     internal PolicyError? LastError { get; set; }
+    internal int? PolicyRejectionStatus { get; set; }
     internal string Section { get; set; } = "inbound";
     internal bool RequestBodyChanged { get; set; }
     internal bool ResponseBodyChanged { get; set; }

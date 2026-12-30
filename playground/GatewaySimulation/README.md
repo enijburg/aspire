@@ -119,3 +119,14 @@ response JSON extraction, dynamic Authorization override, credential removal,
 backend/outbound/on-error stages and asynchronous one-way logging. Ordinary
 legacy gateway tests continue to exercise the original inbound policies.
 Payload logging is explicitly enabled only in this synthetic fixture.
+
+
+### Synthetic content validation
+
+The `synthetic-content.schema.json` fixture is mounted read-only and registered as
+`synthetic-content`. The fictional `validation` test scenario validates JSON
+with required `reference` and `quantity` fields and a 1024-byte policy limit.
+The backend echoes the original body for assertions; malformed/schema-invalid
+or oversized bodies are rejected before forwarding. Tests also cover detect
+mode, outbound rejection, safe static content-type mapping and local schema
+references without network access.

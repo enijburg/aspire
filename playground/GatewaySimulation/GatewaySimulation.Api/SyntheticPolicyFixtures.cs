@@ -3,6 +3,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text.Json.Nodes;
 using Microsoft.IdentityModel.Tokens;
+using Aspire.GatewaySimulators;
 
 namespace GatewaySimulation.Api;
 
@@ -49,6 +50,13 @@ internal static class SyntheticPolicyFixtures
         }
         else
         {
+            app.MapPost("/synthetic/validate", async (HttpContext http) =>
+            {
+                if (!SyntheticKey.IsValid(http.Request.Headers["X-Backend-Key"].ToString()))
+                    return Results.StatusCode(403);
+                using var reader = new StreamReader(http.Request.Body);
+                return Results.Json(new { body = await reader.ReadToEndAsync(http.RequestAborted) });
+            });
             app.MapMethods("/exchange", ["GET", "POST"], async (HttpContext http) =>
             {
                 if (!Valid(http, exchangeKey, "synthetic-token-issuer", "urn:synthetic:backend", "synthetic-client") ||
