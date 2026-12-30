@@ -280,12 +280,17 @@ public sealed class GatewayChainTests
     {
         using var key = RSA.Create();
         key.ImportFromPem(File.ReadAllText(_jwtKeyPath!));
+        // The RSA instance is disposed at the end of this method; do not cache its signing provider.
+        var signingKey = new RsaSecurityKey(key)
+        {
+            CryptoProviderFactory = new CryptoProviderFactory { CacheSignatureProviders = false }
+        };
         var now = DateTime.UtcNow;
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
             "gateway-simulation-issuer", audience,
             [new Claim("sub", Guid.NewGuid().ToString("N")), new Claim("scope", "access")],
             now.AddMinutes(-1), now.AddMinutes(5),
-            new SigningCredentials(new RsaSecurityKey(key), SecurityAlgorithms.RsaSha256)));
+            new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256)));
     }
 
     private static async Task AssertStatusAsync(string name, HttpStatusCode expected)
