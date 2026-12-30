@@ -232,7 +232,7 @@ public sealed class PolicyCompositionTests
         var policy = fixture.Policy("""
             <policies><backend><forward-request buffer-response="true"/></backend>
               <outbound><set-header name="X-Stage"><value>outbound</value></set-header></outbound>
-              <on-error><set-header name="X-Error" exists-action="append"><value>@(context.LastError.Reason)</value></set-header>
+              <on-error><set-header name="X-Error"><value>@(context.LastError.Reason)</value></set-header>
                 <set-body>Synthetic error</set-body></on-error></policies>
             """);
         var http = Context();
