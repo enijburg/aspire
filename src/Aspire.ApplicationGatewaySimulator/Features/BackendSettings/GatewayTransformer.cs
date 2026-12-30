@@ -1,5 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using Aspire.ApplicationGatewaySimulator.Features.Configuration;
+using Aspire.ApplicationGatewaySimulator.Features.Diagnostics;
 using Aspire.ApplicationGatewaySimulator.Features.ForwardedHeaders;
 using Aspire.ApplicationGatewaySimulator.Features.Listeners;
 using Aspire.ApplicationGatewaySimulator.Features.RewriteRules;
@@ -9,7 +10,7 @@ using Yarp.ReverseProxy.Forwarder;
 namespace Aspire.ApplicationGatewaySimulator.Features.BackendSettings;
 
 internal sealed class GatewayTransformer(OriginalRequest original, ConnectionState state, X509Certificate2? certificate,
-    IReadOnlyList<RewriteRuleSet> rewrites, Target target, BackendSettingsOptions settings, Uri destination) : HttpTransformer
+    IReadOnlyList<RewriteRuleSet> rewrites, Target target, BackendSettingsOptions settings, Uri destination, GatewayAccessLog access) : HttpTransformer
 {
     internal DeadlineState Deadline { get; } = new();
 
@@ -29,7 +30,10 @@ internal sealed class GatewayTransformer(OriginalRequest original, ConnectionSta
     {
         var forward = await base.TransformResponseAsync(httpContext, proxyResponse, cancellationToken);
         if (proxyResponse is not null)
+        {
+            access.BackendStatus = (int)proxyResponse.StatusCode;
             foreach (var rewrite in rewrites) rewrite.ApplyResponse(httpContext, original, state, certificate);
+        }
         return forward;
     }
 }

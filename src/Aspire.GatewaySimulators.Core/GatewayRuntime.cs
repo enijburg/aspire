@@ -78,7 +78,7 @@ public static class GatewayRuntime
     }
 
     /// <summary>Prevents unauthenticated health-plane traffic from reaching data-plane middleware.</summary>
-    public static void UseHealthListener(WebApplication app)
+    public static void UseHealthListener(WebApplication app, bool allowDataPlaneHttp = false)
     {
         app.Use(async (context, next) =>
         {
@@ -95,7 +95,7 @@ public static class GatewayRuntime
                 return;
             }
 
-            if (!context.Request.IsHttps)
+            if (!allowDataPlaneHttp && !context.Request.IsHttps)
             {
                 context.Response.StatusCode = StatusCodes.Status400BadRequest;
                 return;

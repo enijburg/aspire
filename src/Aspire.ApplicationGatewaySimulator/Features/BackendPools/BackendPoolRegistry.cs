@@ -1,4 +1,7 @@
 using System.Net;
+using System.Security.Cryptography;
+using Aspire.ApplicationGatewaySimulator.Features.ConnectionDraining;
+using Aspire.ApplicationGatewaySimulator.Features.SessionAffinity;
 using Aspire.ApplicationGatewaySimulator.Features.BackendSettings;
 using Aspire.ApplicationGatewaySimulator.Features.Configuration;
 using Aspire.ApplicationGatewaySimulator.Features.HealthProbes;
@@ -11,16 +14,24 @@ internal sealed class BackendPoolRegistry : BackgroundService
 {
     private readonly Dictionary<(string Pool, string Settings), Pool> _pools = new();
     private readonly GatewayTls _tls = new();
+    private readonly GatewayConfiguration _configuration;
+    private readonly ILogger _logger;
+    private bool _disposed;
 
     internal BackendPoolRegistry(GatewayConfiguration configuration, ILogger logger)
     {
+        _configuration = configuration;
+        _logger = logger;
         try
         {
             foreach (var rule in configuration.RoutingRules.Values)
             {
                 if (rule.Pool is not null) Register(rule.Pool, rule.Settings!);
-                foreach (var path in rule.Paths) Register(path.Pool, path.Settings);
+                foreach (var path in rule.Paths)
+                    if (path.Pool is not null) Register(path.Pool, path.Settings!);
             }
+            if (configuration.MembershipFile is { } file)
+                ApplyMembership(MembershipSnapshot.Load(file, configuration));
         }
         catch
         {
@@ -34,7 +45,7 @@ internal sealed class BackendPoolRegistry : BackgroundService
             if (_pools.ContainsKey(key)) return;
             var settings = configuration.BackendSettings[settingsName];
             var probe = settings.Probe is null ? new ProbeOptions() : configuration.HealthProbes[settings.Probe];
-            var pool = new Pool(settings);
+            var pool = new Pool(poolName, settingsName, settings);
             _pools.Add(key, pool);
             foreach (var (name, address) in configuration.BackendPools[poolName].Destinations)
             {
@@ -53,44 +64,113 @@ internal sealed class BackendPoolRegistry : BackgroundService
                 {
                     Timeout = TimeSpan.FromSeconds(probe.TimeoutSeconds)
                 };
-                pool.Members.Add(new Member(name, uri, invoker, probeClient, probeUri, probeHost, probe, logger));
+                pool.Members.Add(new Member(name, uri, invoker, probeClient, probeUri, probeHost, probe, settings.ConnectionDrainingSeconds, logger));
             }
         }
     }
 
-    internal Pool Get(Target target) => _pools[Key(target.Pool, target.Settings)];
+    internal Pool Get(Target target) => _pools[Key(target.Pool!, target.Settings!)];
 
     private static (string, string) Key(string pool, string settings) =>
         (pool.ToUpperInvariant(), settings.ToUpperInvariant());
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-        Task.WhenAll(_pools.Values.SelectMany(pool => pool.Members).Select(member => member.RunProbeAsync(stoppingToken)));
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var tasks = _pools.Values.SelectMany(pool => pool.Members)
+            .Select(member => member.RunProbeAsync(stoppingToken)).ToList();
+        if (_configuration.MembershipFile is { } file)
+            tasks.Add(MonitorMembershipAsync(file, stoppingToken));
+        return Task.WhenAll(tasks);
+    }
+
+    private async Task MonitorMembershipAsync(string path, CancellationToken stoppingToken)
+    {
+        var invalid = false;
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try { if (!await timer.WaitForNextTickAsync(stoppingToken)) break; }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            try
+            {
+                ApplyMembership(MembershipSnapshot.Load(path, _configuration));
+                invalid = false;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+                InvalidOperationException or System.Text.Json.JsonException)
+            {
+                // A partially written or invalid snapshot must not alter known-good state.
+                if (!invalid) _logger.LogWarning("Application Gateway ignored an invalid membership snapshot.");
+                invalid = true;
+            }
+        }
+    }
+
+    private void ApplyMembership(MembershipSnapshot snapshot)
+    {
+        foreach (var pool in _pools.Values)
+            foreach (var member in pool.Members)
+            {
+                var registered = snapshot.IsRegistered(pool.Name, member.Name);
+                if (member.Lifecycle.SetRegistered(registered))
+                    _logger.LogInformation("Application Gateway pool {Pool} member {Member} registered: {Registered}",
+                        pool.Name, member.Name, registered);
+            }
+    }
 
     public override void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         base.Dispose();
         foreach (var member in _pools.Values.SelectMany(pool => pool.Members)) member.Dispose();
         _tls.Dispose();
     }
 
-    internal sealed class Pool(BackendSettingsOptions settings)
+    internal sealed class Pool(string name, string settingsName, BackendSettingsOptions settings)
     {
         private int _position = -1;
+        private readonly AffinityCookies? _affinity = settings.CookieBasedAffinity ?
+            new(name, settingsName, settings.AffinityCookieName, RandomNumberGenerator.GetBytes(32)) : null;
+        internal string Name { get; } = name;
         internal BackendSettingsOptions Settings { get; } = settings;
         internal List<Member> Members { get; } = [];
-        internal Member? Choose()
+
+        internal Selection? Choose(HttpContext context)
         {
-            var healthy = Members.Where(member => member.Health.Healthy).ToArray();
-            if (healthy.Length == 0) return null;
-            var index = (uint)Interlocked.Increment(ref _position) % (uint)healthy.Length;
-            return healthy[index];
+            if (_affinity is { } affinity && affinity.Read(context.Request) is { } token)
+            {
+                var sticky = Members.FirstOrDefault(member => affinity.Token(member.Name).Equals(token, StringComparison.Ordinal));
+                if (sticky is not null && sticky.Health.Healthy && sticky.Lifecycle.Acquire(sticky: true) is { } lease)
+                    return new(sticky, lease, affinity, token);
+            }
+            if (Members.Count == 0) return null;
+            var index = (uint)Interlocked.Increment(ref _position) % (uint)Members.Count;
+            for (var offset = 0; offset < Members.Count; offset++)
+            {
+                var member = Members[(int)((index + (uint)offset) % (uint)Members.Count)];
+                if (member.Health.Healthy && member.Lifecycle.Acquire(sticky: false) is { } lease)
+                    return new(member, lease, _affinity, _affinity?.Token(member.Name));
+            }
+            return null;
+        }
+    }
+
+    internal sealed record Selection(Member Member, MemberLifecycle.Lease Lease, AffinityCookies? Affinity, string? Token) : IDisposable
+    {
+        public void Dispose() => Lease.Dispose();
+        internal void ScheduleCookie(HttpContext context)
+        {
+            if (Affinity is not null && Token is not null) Affinity.Write(context, Token);
         }
     }
 
     internal sealed class Member(string name, Uri address, HttpMessageInvoker client, HttpClient probeClient,
-        Uri probeUri, string probeHost, ProbeOptions probe, ILogger logger) : IDisposable
+        Uri probeUri, string probeHost, ProbeOptions probe, int drainingSeconds, ILogger logger) : IDisposable
     {
         private readonly (int min, int max)[] _accepted = ProbeHealth.ParseStatusCodes(probe.StatusCodes);
+        internal string Name { get; } = name;
+        internal MemberLifecycle Lifecycle { get; } = new(drainingSeconds);
         internal Uri Address { get; } = address;
         internal HttpMessageInvoker Client { get; } = client;
         internal ProbeHealth Health { get; } = new(probe.UnhealthyThreshold);
@@ -128,7 +208,7 @@ internal sealed class BackendPoolRegistry : BackgroundService
                 var previous = Health.Healthy;
                 Health.Record(success);
                 if (previous != Health.Healthy)
-                    logger.LogInformation("Application Gateway destination {Destination} healthy: {Healthy}", name, Health.Healthy);
+                    logger.LogInformation("Application Gateway destination {Destination} healthy: {Healthy}", Name, Health.Healthy);
                 try { await Task.Delay(TimeSpan.FromSeconds(probe.IntervalSeconds), stoppingToken); }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             }
@@ -136,6 +216,7 @@ internal sealed class BackendPoolRegistry : BackgroundService
 
         public void Dispose()
         {
+            Lifecycle.Dispose();
             Client.Dispose();
             probeClient.Dispose();
         }

@@ -6,6 +6,10 @@ namespace Aspire.ApplicationGatewaySimulator.Features.Configuration;
 
 internal sealed class GatewayConfiguration
 {
+    public string? MembershipFile { get; set; }
+    public bool AccessLogsEnabled { get; set; } = true;
+    public Dictionary<string, RedirectOptions> Redirects { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<int, string> ErrorPages { get; set; } = new();
     public string? SyntheticKeyHeader { get; set; }
     public Dictionary<string, ListenerOptions> Listeners { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, PoolOptions> BackendPools { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -28,6 +32,7 @@ internal sealed class GatewayConfiguration
             JsonSerializer.Deserialize<GatewayConfiguration>(File.ReadAllText(file), JsonOptions)
                 ?? throw new InvalidOperationException("Empty gateway definition.");
         section.Bind(result, binder => binder.ErrorOnUnknownConfiguration = true);
+        result.Redirects = Normalize(result.Redirects);
         result.Listeners = Normalize(result.Listeners);
         result.BackendPools = Normalize(result.BackendPools);
         result.BackendSettings = Normalize(result.BackendSettings);
@@ -56,11 +61,15 @@ internal sealed class GatewayConfiguration
     };
 }
 
+internal enum ListenerProtocol { Https, Http }
 internal enum ClientAuthentication { None, Strict, Passthrough }
 internal enum HostSelection { Preserve, BackendAddress, Override }
 
 internal sealed class ListenerOptions
 {
+    public ListenerProtocol Protocol { get; set; }
+    public string[] RevokedClientFingerprints { get; set; } = [];
+    public Dictionary<int, string> ErrorPages { get; set; } = new();
     public string[] Hosts { get; set; } = [];
     public int Port { get; set; } = GatewayTls.HttpsPort;
     public string? Certificate { get; set; }
@@ -80,6 +89,9 @@ internal sealed class PoolOptions
 internal sealed class BackendSettingsOptions
 {
     public int TimeoutSeconds { get; set; } = 20;
+    public bool CookieBasedAffinity { get; set; }
+    public string AffinityCookieName { get; set; } = "ApplicationGatewayAffinity";
+    public int ConnectionDrainingSeconds { get; set; } = 30;
     public bool AllowHttp { get; set; }
     public HostSelection HostSelection { get; set; }
     public string? HostName { get; set; }
@@ -97,6 +109,7 @@ internal sealed class RuleOptions
     public int Priority { get; set; }
     public string? Pool { get; set; }
     public string? Settings { get; set; }
+    public string? Redirect { get; set; }
     public string? RewriteRuleSet { get; set; }
     public PathRuleOptions[] Paths { get; set; } = [];
 }
@@ -104,8 +117,9 @@ internal sealed class RuleOptions
 internal sealed class PathRuleOptions
 {
     public string[] Patterns { get; set; } = [];
-    public string Pool { get; set; } = "";
-    public string Settings { get; set; } = "";
+    public string? Pool { get; set; }
+    public string? Settings { get; set; }
+    public string? Redirect { get; set; }
     public string? RewriteRuleSet { get; set; }
 }
 
@@ -120,4 +134,15 @@ internal sealed class ProbeOptions
     public int UnhealthyThreshold { get; set; } = 3;
     public string StatusCodes { get; set; } = "200-399";
     public string? BodyContains { get; set; }
+}
+
+internal sealed class RedirectOptions
+{
+    public int StatusCode { get; set; } = 301;
+    public string? TargetListener { get; set; }
+    public string? TargetUrl { get; set; }
+    public string? TargetHost { get; set; }
+    public int? TargetPort { get; set; }
+    public bool IncludePath { get; set; } = true;
+    public bool IncludeQueryString { get; set; } = true;
 }

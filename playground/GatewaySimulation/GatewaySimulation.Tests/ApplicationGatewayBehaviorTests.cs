@@ -82,7 +82,7 @@ public sealed class ApplicationGatewayBehaviorTests
         context.Request.Headers["X-Original-Host"] = "spoof";
         context.Request.Headers["X-Forwarded-For"] = "spoof";
         context.Request.Headers["X-Forwarded-Host"] = "spoof";
-        AzureHeaders.Apply(context, OriginalRequest.Capture(context));
+        AzureHeaders.Apply(context, OriginalRequest.Capture(context), "synthetic-trace");
         Assert.AreEqual("strict.synthetic.test:8443", context.Request.Headers["X-Original-Host"].ToString());
         Assert.AreEqual("/synthetic?x=1", context.Request.Headers["X-Original-URL"].ToString());
         Assert.AreEqual("127.0.0.1:12345", context.Request.Headers["X-Forwarded-For"].ToString());

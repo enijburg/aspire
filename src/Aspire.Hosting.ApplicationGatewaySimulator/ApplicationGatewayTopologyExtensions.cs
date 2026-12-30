@@ -29,12 +29,34 @@ public static class ApplicationGatewayTopologyExtensions
         var key = $"Listeners__{name}__";
         resource = GatewaySimulatorHosting.Mount(resource, certificate, $"/gateway/{name}-server.pem", Prefix + key + "Certificate");
         resource = GatewaySimulatorHosting.Mount(resource, privateKey, $"/gateway/{name}-server.key", Prefix + key + "Key");
+        Set(resource, key + "Protocol", "Https");
         Set(resource, key + "Port", Number(port));
         Set(resource, key + "Authentication", authentication);
         Set(resource, key + "EnableHttp2", enableHttp2.ToString());
         Set(resource, key + "MinimumTlsVersion", minimumTlsVersion);
         for (var index = 0; index < (hosts?.Length ?? 0); index++)
             Set(resource, key + "Hosts__" + Number(index), hosts![index]);
+        return resource;
+    }
+
+    /// <summary>Registers a plaintext HTTP listener, most commonly for HTTP-to-HTTPS redirects.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithHttpListener(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, int port, string[]? hosts = null)
+    {
+        var key = $"Listeners__{Identifier(name)}__";
+        Set(resource, key + "Protocol", "Http");
+        Set(resource, key + "Port", Number(port));
+        for (var index = 0; index < (hosts?.Length ?? 0); index++)
+            Set(resource, key + "Hosts__" + Number(index), hosts![index]);
+        return resource;
+    }
+
+    /// <summary>Configures synthetic revoked client certificate SHA-256 fingerprints for a strict listener.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithRevokedClientCertificates(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string listener, params string[] fingerprints)
+    {
+        var key = $"Listeners__{Identifier(listener)}__RevokedClientFingerprints__";
+        for (var index = 0; index < fingerprints.Length; index++) Set(resource, key + Number(index), fingerprints[index]);
         return resource;
     }
 
@@ -48,14 +70,21 @@ public static class ApplicationGatewayTopologyExtensions
         return GatewaySimulatorHosting.Mount(resource, ca, $"/gateway/{name}-client-ca.pem", Prefix + key + "TrustedCa");
     }
 
-    /// <summary>Exposes an additional HTTPS port (the default port 8443 already has the https endpoint).</summary>
+    /// <summary>Exposes an additional HTTP or HTTPS port (the default HTTPS port 8443 already has the https endpoint).</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithGatewayListenerEndpoint(
-        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, int targetPort, bool external = false)
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, int targetPort, bool external = false,
+        string protocol = "https")
     {
         if (targetPort is <= 0 or > 65535 or 8080 or 8443)
             throw new ArgumentOutOfRangeException(nameof(targetPort));
-        return resource.WithHttpsEndpoint(targetPort: targetPort, name: Identifier(name), isProxied: false)
-            .WithEndpoint(name, endpoint => endpoint.IsExternal = external);
+        name = Identifier(name);
+        resource = protocol.ToLowerInvariant() switch
+        {
+            "https" => resource.WithHttpsEndpoint(targetPort: targetPort, name: name, isProxied: false),
+            "http" => resource.WithHttpEndpoint(targetPort: targetPort, name: name, isProxied: false),
+            _ => throw new ArgumentException("Expected http or https.", nameof(protocol))
+        };
+        return resource.WithEndpoint(name, endpoint => endpoint.IsExternal = external);
     }
 
     /// <summary>Registers a named backend pool member using an Aspire endpoint reference.</summary>
@@ -72,12 +101,16 @@ public static class ApplicationGatewayTopologyExtensions
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithBackendSettings(
         this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, int timeoutSeconds = 20,
         string hostSelection = "Preserve", string? hostName = null, string? sniName = null,
-        string? pathOverride = null, string? probe = null, bool allowHttp = false)
+        string? pathOverride = null, string? probe = null, bool allowHttp = false,
+        bool cookieBasedAffinity = false, string affinityCookieName = "ApplicationGatewayAffinity", int connectionDrainingSeconds = 30)
     {
         var key = $"BackendSettings__{Identifier(name)}__";
         Set(resource, key + "TimeoutSeconds", Number(timeoutSeconds));
         Set(resource, key + "HostSelection", hostSelection);
         Set(resource, key + "AllowHttp", allowHttp.ToString());
+        Set(resource, key + "CookieBasedAffinity", cookieBasedAffinity.ToString());
+        Set(resource, key + "AffinityCookieName", affinityCookieName);
+        Set(resource, key + "ConnectionDrainingSeconds", Number(connectionDrainingSeconds));
         if (hostName is not null) Set(resource, key + "HostName", hostName);
         if (sniName is not null) Set(resource, key + "SniName", sniName);
         if (pathOverride is not null) Set(resource, key + "PathOverride", pathOverride);
@@ -105,7 +138,7 @@ public static class ApplicationGatewayTopologyExtensions
     /// <summary>Registers a priority-ordered listener rule with optional default pool/settings and rewrite set.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithRoutingRule(
         this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, string listener, int priority,
-        string? pool = null, string? settings = null, string? rewriteRuleSet = null)
+        string? pool = null, string? settings = null, string? rewriteRuleSet = null, string? redirect = null)
     {
         var key = $"RoutingRules__{Identifier(name)}__";
         Set(resource, key + "Listener", Identifier(listener));
@@ -113,23 +146,68 @@ public static class ApplicationGatewayTopologyExtensions
         if (pool is not null) Set(resource, key + "Pool", Identifier(pool));
         if (settings is not null) Set(resource, key + "Settings", Identifier(settings));
         if (rewriteRuleSet is not null) Set(resource, key + "RewriteRuleSet", Identifier(rewriteRuleSet));
+        if (redirect is not null) Set(resource, key + "Redirect", Identifier(redirect));
         return resource;
     }
 
     /// <summary>Registers an ordered path rule within a listener's path map.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithPathRule(
         this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string rule, int order,
-        string[] patterns, string pool, string settings, string? rewriteRuleSet = null)
+        string[] patterns, string? pool = null, string? settings = null, string? rewriteRuleSet = null, string? redirect = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(order);
         var key = $"RoutingRules__{Identifier(rule)}__Paths__{Number(order)}__";
-        Set(resource, key + "Pool", Identifier(pool));
-        Set(resource, key + "Settings", Identifier(settings));
+        if (pool is not null) Set(resource, key + "Pool", Identifier(pool));
+        if (settings is not null) Set(resource, key + "Settings", Identifier(settings));
         if (rewriteRuleSet is not null) Set(resource, key + "RewriteRuleSet", Identifier(rewriteRuleSet));
+        if (redirect is not null) Set(resource, key + "Redirect", Identifier(redirect));
         for (var index = 0; index < patterns.Length; index++)
             Set(resource, key + "Patterns__" + Number(index), patterns[index]);
         return resource;
     }
+
+    /// <summary>Registers an internal-listener or fixed external-URL redirect.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithRedirect(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, int statusCode = 301,
+        string? targetListener = null, string? targetUrl = null, string? targetHost = null, int? targetPort = null,
+        bool includePath = true, bool includeQueryString = true)
+    {
+        var key = $"Redirects__{Identifier(name)}__";
+        Set(resource, key + "StatusCode", Number(statusCode));
+        if (targetListener is not null) Set(resource, key + "TargetListener", Identifier(targetListener));
+        if (targetUrl is not null) Set(resource, key + "TargetUrl", targetUrl);
+        if (targetHost is not null) Set(resource, key + "TargetHost", targetHost);
+        if (targetPort is not null) Set(resource, key + "TargetPort", Number(targetPort.Value));
+        Set(resource, key + "IncludePath", includePath.ToString());
+        Set(resource, key + "IncludeQueryString", includeQueryString.ToString());
+        return resource;
+    }
+
+    /// <summary>Mounts a dedicated read-only directory containing the local members.json deregistration snapshot.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithBackendMembershipDirectory(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string directory)
+    {
+        var fullPath = Path.GetFullPath(directory, resource.ApplicationBuilder.AppHostDirectory);
+        if (!File.Exists(Path.Combine(fullPath, "members.json")))
+            throw new FileNotFoundException("Initial membership snapshot members.json is required.");
+        return resource.WithBindMount(fullPath, "/gateway/membership", isReadOnly: true)
+            .WithEnvironment("Gateway__" + Prefix + "MembershipFile", "/gateway/membership/members.json");
+    }
+
+    /// <summary>Configures an HTML error page for a gateway-generated status, globally or for one listener.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithCustomErrorPage(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, int statusCode, string path, string? listener = null)
+    {
+        var scope = listener is null ? "global" : "listener-" + Identifier(listener);
+        var key = listener is null ? "ErrorPages__" : $"Listeners__{listener}__ErrorPages__";
+        return GatewaySimulatorHosting.Mount(resource, path, $"/gateway/{scope}-error-{Number(statusCode)}.html",
+            Prefix + key + Number(statusCode));
+    }
+
+    /// <summary>Controls structured data-plane access logs; OpenTelemetry tracing remains enabled.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithAccessLogs(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, bool enabled = true) =>
+        Set(resource, "AccessLogsEnabled", enabled.ToString());
 
     /// <summary>Registers a custom active backend health probe.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithHealthProbe(

@@ -154,3 +154,18 @@ fragment supplies a product header. A second API selects the named fixture
 backend and explicitly configures forward-request. Its header-only outbound
 policy streams a response larger than the normal policy capture limit.
 A separate backend error exercises scoped on-error and LastError.PolicyId.
+
+
+### Application Gateway P2 qualification
+
+The named-topology synthetic gateway also exercises HTTP-to-HTTPS and
+internal/external path redirects, HTTP/2 frontend to HTTP/1.1 backend,
+WebSocket echo, cookie affinity (including the CORS companion cookie),
+membership-driven connection drain and failover, strict-listener synthetic
+certificate revocation and global/listener custom HTTP error pages.
+The backend error fixture proves that gateway-owned error pages do not
+replace backend-generated responses. Unit tests cover membership validation,
+drain generations, redirect components, scoped affinity tokens, revocation
+configuration and structured access records without query or header values.
+The membership file, certificates and all fixture payloads are synthetic;
+the tests restore pool membership and health after mutation.

@@ -1,7 +1,10 @@
 using Aspire.ApplicationGatewaySimulator.Features.BackendPools;
 using Aspire.ApplicationGatewaySimulator.Features.BackendSettings;
+using Aspire.ApplicationGatewaySimulator.Features.Diagnostics;
+using Aspire.ApplicationGatewaySimulator.Features.Errors;
 using Aspire.ApplicationGatewaySimulator.Features.ForwardedHeaders;
 using Aspire.ApplicationGatewaySimulator.Features.Listeners;
+using Aspire.ApplicationGatewaySimulator.Features.Redirection;
 using Aspire.ApplicationGatewaySimulator.Features.RewriteRules;
 using Aspire.ApplicationGatewaySimulator.Features.Routing;
 using Aspire.GatewaySimulators;
@@ -17,6 +20,7 @@ internal static class ApplicationGatewayRuntime
         var rewrites = config.RewriteRuleFiles.ToDictionary(pair => pair.Key,
             pair => RewriteRuleSet.Load(pair.Value, config.SyntheticKeyHeader), StringComparer.OrdinalIgnoreCase);
         ConfigurationValidation.Validate(config, rewrites);
+        var errors = new GatewayErrors(config);
         var router = new GatewayRouter(config);
         using var listeners = new ListenerTls();
         listeners.Configure(builder, config, router);
@@ -26,50 +30,89 @@ internal static class ApplicationGatewayRuntime
         builder.Services.AddHostedService<BackendPoolRegistry>(provider => provider.GetRequiredService<BackendPoolRegistry>());
         GatewayRuntime.ConfigureTelemetry(builder);
         var app = builder.Build();
-        GatewayRuntime.UseHealthListener(app);
+        GatewayRuntime.UseHealthListener(app, allowDataPlaneHttp: true);
+        app.UseWebSockets();
         var pools = app.Services.GetRequiredService<BackendPoolRegistry>();
         var forwarder = app.Services.GetRequiredService<IHttpForwarder>();
-        app.Run(context => ProcessAsync(context, router, listeners, pools, rewrites, config.SyntheticKeyHeader, forwarder));
+        app.Run(async context =>
+        {
+            var access = new GatewayAccessLog(context);
+            try
+            {
+                await ProcessAsync(context, router, listeners, pools, rewrites, config, forwarder, errors, access);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                access.ErrorInfo = "ClientDisconnected";
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or IOException)
+            {
+                await errors.WriteAsync(context, access, StatusCodes.Status500InternalServerError, "GatewayInternalError");
+            }
+            finally
+            {
+                access.Complete(app.Logger, config.AccessLogsEnabled);
+            }
+        });
         await app.RunAsync();
     }
 
     private static async Task ProcessAsync(HttpContext context, GatewayRouter router, ListenerTls listeners,
-        BackendPoolRegistry pools, Dictionary<string, RewriteRuleSet> rewrites, string? syntheticKeyHeader,
-        IHttpForwarder forwarder)
+        BackendPoolRegistry pools, Dictionary<string, RewriteRuleSet> rewrites, GatewayConfiguration config,
+        IHttpForwarder forwarder, GatewayErrors errors, GatewayAccessLog access)
     {
-        var state = listeners.GetConnection(context);
-        var listener = router.FindListener(context.Connection.LocalPort, context.Request.Host.Host);
-        // Do not allow the request Host to select a different authentication profile than the TLS SNI.
+        var protocol = context.Request.IsHttps ? ListenerProtocol.Https : ListenerProtocol.Http;
+        var listener = router.FindListener(context.Connection.LocalPort, context.Request.Host.Host, protocol);
+        var state = context.Request.IsHttps ? listeners.GetConnection(context) :
+            listener is null ? null : new ConnectionState(listener.Value.Value.Listener, ClientAuthentication.None);
+        access.ListenerName = state?.Listener ?? listener?.Value.Listener;
+        access.RuleName = listener?.Key;
+        // The HTTP Host must not switch the auth profile selected by TLS SNI.
         if (state is null || listener is null ||
             !string.Equals(state.Listener, listener.Value.Value.Listener, StringComparison.OrdinalIgnoreCase))
         {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await errors.WriteAsync(context, access, StatusCodes.Status400BadRequest, "NoMatchingListener");
             return;
         }
-        var certificate = await context.Connection.GetClientCertificateAsync(context.RequestAborted);
+        var certificate = context.Request.IsHttps ?
+            await context.Connection.GetClientCertificateAsync(context.RequestAborted) : null;
+        access.ClientCertificateVerification = state.Revoked ? "REVOKED" : state.Verified ? "SUCCESS" :
+            state.Authentication == ClientAuthentication.Passthrough && certificate is not null ? "PASSTHROUGH" : "NONE";
         if (state.Authentication == ClientAuthentication.Strict && (!state.Verified || certificate is null))
         {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await errors.WriteAsync(context, access, StatusCodes.Status400BadRequest,
+                state.Revoked ? "ClientCertificateRevoked" : "ClientCertificateInvalid");
             return;
         }
         var rule = listener.Value.Value;
         var original = OriginalRequest.Capture(context);
-        AzureHeaders.Apply(context, original);
+        var target = GatewayRouter.FindTarget(rule, original.Path);
+        // A redirect is a local response, never a backend request.
+        if (target?.Redirect is { } initialRedirect)
+        {
+            Redirect(context, config.Redirects[initialRedirect], config);
+            return;
+        }
+        if (target is null)
+        {
+            await errors.WriteAsync(context, access, StatusCodes.Status404NotFound, "NoMatchingRoute");
+            return;
+        }
+        AzureHeaders.Apply(context, original, access.TransactionId);
         foreach (var header in rewrites.Values.SelectMany(set => set.CertificateHeaders).Distinct(StringComparer.OrdinalIgnoreCase))
             context.Request.Headers.Remove(header);
-        if (syntheticKeyHeader is { } identityHeader)
+        if (config.SyntheticKeyHeader is { } identityHeader)
         {
             context.Request.Headers.Remove(identityHeader);
             var identity = certificate is null ? null : SyntheticKey.Read(certificate);
             if (identity is null)
             {
-                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await errors.WriteAsync(context, access, StatusCodes.Status403Forbidden, "SyntheticIdentityInvalid");
                 return;
             }
             context.Request.Headers[identityHeader] = identity;
         }
 
-        var target = GatewayRouter.FindTarget(rule, original.Path);
         var applied = new List<RewriteRuleSet>();
         try
         {
@@ -93,34 +136,57 @@ internal static class ApplicationGatewayRuntime
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or System.Text.RegularExpressions.RegexMatchTimeoutException)
         {
-            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            await errors.WriteAsync(context, access, StatusCodes.Status500InternalServerError, "RewriteFailure");
             return;
         }
         if (target is null)
         {
-            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            await errors.WriteAsync(context, access, StatusCodes.Status404NotFound, "NoMatchingRoute");
             return;
         }
-        var pool = pools.Get(target);
-        var destination = pool.Choose();
-        if (destination is null)
+        if (target.Redirect is { } rewrittenRedirect)
         {
-            context.Response.StatusCode = StatusCodes.Status502BadGateway;
+            Redirect(context, config.Redirects[rewrittenRedirect], config);
             return;
         }
+        access.BackendPoolName = target.Pool;
+        access.BackendSettingName = target.Settings;
+        var pool = pools.Get(target);
+        using var selection = pool.Choose(context);
+        if (selection is null)
+        {
+            await errors.WriteAsync(context, access, StatusCodes.Status502BadGateway, "NoHealthyBackend");
+            return;
+        }
+        var destination = selection.Member;
+        access.BackendMember = destination.Name;
+        selection.ScheduleCookie(context);
         var settings = pool.Settings;
-        var transformer = new GatewayTransformer(original, state, certificate, applied, target, settings, destination.Address);
+        var transformer = new GatewayTransformer(original, state, certificate, applied, target, settings, destination.Address, access);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, selection.Lease.DrainToken);
         var result = await forwarder.SendAsync(context, destination.Address.AbsoluteUri.TrimEnd('/') + "/",
             destination.Client, new ForwarderRequestConfig
             {
                 Version = System.Net.HttpVersion.Version11,
                 VersionPolicy = HttpVersionPolicy.RequestVersionExact,
-                ActivityTimeout = TimeSpan.FromSeconds(Math.Max(100, settings.TimeoutSeconds + 1))
-            }, transformer, context.RequestAborted);
-        if (result != ForwarderError.None && !context.Response.HasStarted && !context.RequestAborted.IsCancellationRequested)
+                ActivityTimeout = TimeSpan.FromSeconds(context.WebSockets.IsWebSocketRequest ?
+                    settings.TimeoutSeconds : Math.Max(100, settings.TimeoutSeconds + 1))
+            }, transformer, lifetime.Token);
+        if (result != ForwarderError.None)
         {
-            context.Response.StatusCode = transformer.Deadline.Expired ?
-                StatusCodes.Status504GatewayTimeout : StatusCodes.Status502BadGateway;
+            if (context.RequestAborted.IsCancellationRequested)
+                access.ErrorInfo = selection.Lease.DrainToken.IsCancellationRequested ? "DrainExpired" : "ClientDisconnected";
+            else
+                await errors.WriteAsync(context, access, transformer.Deadline.Expired ?
+                    StatusCodes.Status504GatewayTimeout : StatusCodes.Status502BadGateway,
+                    selection.Lease.DrainToken.IsCancellationRequested ? "DrainExpired" :
+                    transformer.Deadline.Expired ? "BackendTimeout" : "BackendForwardingFailure");
         }
+    }
+
+    private static void Redirect(HttpContext context, RedirectOptions redirect, GatewayConfiguration config)
+    {
+        context.Response.StatusCode = redirect.StatusCode;
+        context.Response.Headers.Location = GatewayRedirect.Location(context.Request, redirect, config);
     }
 }

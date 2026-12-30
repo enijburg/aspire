@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace Aspire.ApplicationGatewaySimulator.Features.ForwardedHeaders;
@@ -25,7 +24,7 @@ internal static class AzureHeaders
 
     internal static bool IsGenerated(string header) => Generated.Contains(header);
 
-    internal static void Apply(HttpContext context, OriginalRequest original)
+    internal static void Apply(HttpContext context, OriginalRequest original, string traceId)
     {
         var headers = context.Request.Headers;
         // Never allow caller-controlled forwarding metadata to masquerade as gateway-generated data.
@@ -39,11 +38,9 @@ internal static class AzureHeaders
         }
         headers["X-Forwarded-Port"] =
             context.Connection.LocalPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        headers["X-Forwarded-Proto"] = "https";
+        headers["X-Forwarded-Proto"] = context.Request.Scheme;
         headers["X-Original-Host"] = original.Host;
         headers["X-Original-URL"] = original.Url;
-        var trace = Activity.Current?.TraceId.ToHexString() ?? Guid.NewGuid().ToString("N");
-        headers["X-AppGW-Trace-Id"] = trace;
-        Activity.Current?.SetTag("appgw.trace_id", trace);
+        headers["X-AppGW-Trace-Id"] = traceId;
     }
 }

@@ -1,6 +1,9 @@
 using Aspire.GatewaySimulators;
 using Aspire.ApplicationGatewaySimulator.Features.HealthProbes;
 using Aspire.ApplicationGatewaySimulator.Features.RewriteRules;
+using Aspire.ApplicationGatewaySimulator.Features.Redirection;
+using Aspire.ApplicationGatewaySimulator.Features.MutualTls;
+using Aspire.ApplicationGatewaySimulator.Features.SessionAffinity;
 
 namespace Aspire.ApplicationGatewaySimulator.Features.Configuration;
 
@@ -9,14 +12,20 @@ internal static class ConfigurationValidation
     internal static void Validate(GatewayConfiguration config,
         IReadOnlyDictionary<string, RewriteRuleSet> rewrites)
     {
-        Require(config.Listeners.Count > 0 && config.BackendPools.Count > 0 &&
-            config.BackendSettings.Count > 0 && config.RoutingRules.Count > 0, "A complete named gateway topology is required.");
+        Require(config.Listeners.Count > 0 && config.RoutingRules.Count > 0, "A complete named gateway topology is required.");
         foreach (var listener in config.Listeners.Values)
         {
             Require(listener.Port is > 0 and <= 65535 && listener.Port != GatewayTls.HealthPort,
                 "Invalid listener port.");
-            Require(!string.IsNullOrWhiteSpace(listener.Certificate) && !string.IsNullOrWhiteSpace(listener.Key),
-                "A listener certificate and private key are required.");
+            Require(Enum.IsDefined(listener.Protocol), "Invalid listener protocol.");
+            if (listener.Protocol == ListenerProtocol.Https)
+                Require(!string.IsNullOrWhiteSpace(listener.Certificate) && !string.IsNullOrWhiteSpace(listener.Key),
+                    "An HTTPS listener certificate and private key are required.");
+            else
+                Require(listener.Certificate is null && listener.Key is null &&
+                    listener.Authentication == ClientAuthentication.None && !listener.EnableHttp2,
+                    "HTTP listeners cannot configure TLS, client authentication, or HTTP/2.");
+            ClientRevocation.Validate(listener.RevokedClientFingerprints, listener.Authentication);
             Require(Enum.IsDefined(listener.Authentication) && listener.MinimumTlsVersion is "1.2" or "1.3",
                 "Invalid TLS profile.");
             Require(listener.Hosts.All(host => IsHost(host.StartsWith("*.") ? host[2..] : host)),
@@ -25,13 +34,13 @@ internal static class ConfigurationValidation
                 ? !string.IsNullOrWhiteSpace(listener.TrustedCa)
                 : listener.TrustedCa is null && !listener.VerifyIssuerDn,
                 "Strict client authentication requires trust; other modes must not configure client trust.");
-            if (config.SyntheticKeyHeader is not null)
-                Require(listener.Authentication == ClientAuthentication.Strict,
-                    "Synthetic identity extraction requires strict authentication on every listener.");
+
         }
         foreach (var group in config.Listeners.Values.GroupBy(listener => listener.Port))
         {
             Require(group.Count(listener => listener.Hosts.Length == 0) <= 1, "Only one basic listener per port is permitted.");
+            Require(group.Select(listener => listener.Protocol).Distinct().Count() == 1,
+                "Listeners sharing a port must use the same protocol.");
             Require(group.Select(listener => listener.EnableHttp2).Distinct().Count() == 1,
                 "Listeners sharing a port must agree on HTTP/2.");
         }
@@ -42,6 +51,8 @@ internal static class ConfigurationValidation
         }
         foreach (var settings in config.BackendSettings.Values)
         {
+            Require(settings.ConnectionDrainingSeconds is >= 0 and <= 3600 && AffinityCookies.ValidName(settings.AffinityCookieName),
+                "Invalid draining duration or affinity cookie name.");
             Require(settings.TimeoutSeconds is >= 1 and <= 86400 && Enum.IsDefined(settings.HostSelection),
                 "Invalid backend settings.");
             Require(settings.HostSelection == HostSelection.Override ? IsHost(settings.HostName) : settings.HostName is null,
@@ -51,6 +62,8 @@ internal static class ConfigurationValidation
             Require((settings.SimulatorClientCertificate is null) == (settings.SimulatorClientKey is null), "Simulator-only backend client certificate and key must be paired.");
             Require(settings.Probe is null || config.HealthProbes.ContainsKey(settings.Probe), "Unknown backend health probe.");
         }
+        foreach (var redirect in config.Redirects.Values)
+            GatewayRedirect.Validate(redirect, config);
         foreach (var probe in config.HealthProbes.Values)
             ProbeHealth.Validate(probe);
 
@@ -62,20 +75,59 @@ internal static class ConfigurationValidation
         {
             Require(config.Listeners.ContainsKey(rule.Listener) && rule.Priority is >= 1 and <= 20000,
                 "Invalid listener reference or routing priority.");
-            Require((rule.Pool is null) == (rule.Settings is null) && (rule.Pool is not null || rule.Paths.Length > 0),
-                "A rule requires a backend target or a path map.");
+            Require((rule.Pool is null) == (rule.Settings is null) &&
+                (rule.Pool is not null || rule.Redirect is not null || rule.Paths.Length > 0),
+                "A rule requires a backend target, redirect, or path map.");
+            ValidateAction(rule.Listener, rule.Pool, rule.Settings, rule.Redirect, rule.RewriteRuleSet, allowEmpty: rule.Paths.Length > 0);
             Require(rule.RewriteRuleSet is null || rewrites.ContainsKey(rule.RewriteRuleSet), "Unknown rewrite rule set.");
             if (rule.RewriteRuleSet is not null && rule.Paths.Length == 0)
                 Require(!rewrites[rule.RewriteRuleSet].Reevaluates, "Basic rules cannot re-evaluate a path map.");
-            if (rule.Pool is not null) ValidateTarget(rule.Pool, rule.Settings!);
+
             foreach (var path in rule.Paths)
             {
                 Require(path.Patterns.Length > 0 && path.Patterns.All(pattern =>
                     ValidPath(pattern.TrimEnd('*')) && !pattern.TrimEnd('*').Contains('*') &&
                     pattern.Count(c => c == '*') <= 1), "Invalid Azure path pattern.");
                 Require(path.RewriteRuleSet is null || rewrites.ContainsKey(path.RewriteRuleSet), "Unknown rewrite rule set.");
-                ValidateTarget(path.Pool, path.Settings);
+                ValidateAction(rule.Listener, path.Pool, path.Settings, path.Redirect, path.RewriteRuleSet, allowEmpty: false);
             }
+        }
+
+        // A redirect graph with a listener cycle can never produce a reliable terminal target.
+        var redirectGraph = config.RoutingRules.Values.ToDictionary(rule => rule.Listener, rule =>
+            rule.Paths.Select(path => path.Redirect).Append(rule.Redirect).Where(name => name is not null)
+                .Select(name => config.Redirects[name!].TargetListener).Where(name => name is not null).Select(name => name!).ToArray(),
+            StringComparer.OrdinalIgnoreCase);
+        var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var listener in redirectGraph.Keys) Visit(listener);
+
+        void Visit(string listener)
+        {
+            if (visited.Contains(listener)) return;
+            Require(visiting.Add(listener), "Listener redirect cycle detected.");
+            foreach (var target in redirectGraph[listener]) Visit(target);
+            visiting.Remove(listener);
+            visited.Add(listener);
+        }
+
+        void ValidateAction(string listenerName, string? pool, string? settings, string? redirect, string? rewrite, bool allowEmpty)
+        {
+            Require((pool is null) == (settings is null) && (pool is null || redirect is null),
+                "A route must select either a backend pool/settings or a redirect.");
+            if (redirect is not null)
+            {
+                Require(config.Redirects.ContainsKey(redirect) && rewrite is null, "Unknown redirect or conflicting rewrite.");
+                GatewayRedirect.ValidateSource(listenerName, config.Redirects[redirect], config);
+            }
+            else if (pool is not null)
+            {
+                if (config.SyntheticKeyHeader is not null)
+                    Require(config.Listeners[listenerName].Authentication == ClientAuthentication.Strict,
+                        "Synthetic identity extraction requires strict authentication on every forwarding listener.");
+                ValidateTarget(pool, settings!);
+            }
+            else Require(allowEmpty, "A path requires an explicit action.");
         }
 
         void ValidateTarget(string poolName, string settingsName)

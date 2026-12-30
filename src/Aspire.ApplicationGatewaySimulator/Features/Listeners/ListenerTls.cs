@@ -5,6 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 using Aspire.GatewaySimulators;
 using Aspire.ApplicationGatewaySimulator.Features.Configuration;
 using Aspire.ApplicationGatewaySimulator.Features.Routing;
+using Aspire.ApplicationGatewaySimulator.Features.MutualTls;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 
@@ -20,12 +21,13 @@ internal sealed class ListenerTls : IDisposable
     {
         foreach (var (name, listener) in configuration.Listeners)
         {
+            if (listener.Protocol == ListenerProtocol.Http) continue;
             var server = GatewayTls.LoadCertificate(listener.Certificate, listener.Key);
             _certificates.Add(server);
             var roots = listener.TrustedCa is null ? new X509Certificate2Collection() :
                 CertificateTrust.LoadRoots(listener.TrustedCa);
             _certificates.AddRange(roots.Cast<X509Certificate2>());
-            _profiles.Add(name, new(listener, server, roots));
+            _profiles.Add(name, new(listener, server, roots, new ClientRevocation(listener.RevokedClientFingerprints)));
         }
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
@@ -35,6 +37,11 @@ internal sealed class ListenerTls : IDisposable
                 var port = group.Key;
                 kestrel.ListenAnyIP(port, endpoint =>
                 {
+                    if (group.First().Protocol == ListenerProtocol.Http)
+                    {
+                        endpoint.Protocols = HttpProtocols.Http1;
+                        return;
+                    }
                     endpoint.Protocols = group.First().EnableHttp2 ? HttpProtocols.Http1AndHttp2 : HttpProtocols.Http1;
                     endpoint.UseHttps(new TlsHandshakeCallbackOptions
                     {
@@ -59,7 +66,8 @@ internal sealed class ListenerTls : IDisposable
                                     if (state.Authentication == ClientAuthentication.Strict && certificate is not null)
                                     {
                                         using var converted = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
-                                        state.Verified = CertificateTrust.Validate(converted, chain, profile.Roots,
+                                        state.Revoked = profile.Revocation.IsRevoked(converted);
+                                        state.Verified = !state.Revoked && CertificateTrust.Validate(converted, chain, profile.Roots,
                                             CertificateTrust.ClientAuthentication) &&
                                             (!profile.Options.VerifyIssuerDn || VerifyIssuer(converted, profile.Roots));
                                     }
@@ -90,10 +98,11 @@ internal sealed class ListenerTls : IDisposable
     }
 
     private sealed record Profile(ListenerOptions Options, X509Certificate2 Server,
-        X509Certificate2Collection Roots);
+        X509Certificate2Collection Roots, ClientRevocation Revocation);
 }
 
 internal sealed record ConnectionState(string Listener, ClientAuthentication Authentication)
 {
     internal bool Verified { get; set; }
+    internal bool Revoked { get; set; }
 }
