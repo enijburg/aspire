@@ -99,6 +99,8 @@ public sealed class TestCertificates : IDisposable
         {
             var san = new SubjectAlternativeNameBuilder();
             san.AddDnsName(name);
+            // Aspire resolves container-to-container endpoints using this DNS name.
+            san.AddDnsName($"{name}.dev.internal");
             san.AddDnsName("localhost");
             san.AddIpAddress(IPAddress.Loopback);
             san.AddIpAddress(IPAddress.IPv6Loopback);

@@ -9,6 +9,28 @@ namespace GatewaySimulation.Tests;
 public sealed class CertificateTests
 {
     [TestMethod]
+    public void ServerCertificates_MatchAspireContainerAndHostAddresses()
+    {
+        using var certificates = TestCertificates.Create();
+        var resourceNames = new[] { "appgw", "apim", "backend" };
+
+        foreach (var name in resourceNames)
+        {
+            using var certificate = X509CertificateLoader.LoadCertificateFromFile(
+                Path.Combine(certificates.RootDirectory, name + ".pem"));
+
+            Assert.IsTrue(certificate.MatchesHostname($"{name}.dev.internal", allowWildcards: false, allowCommonName: false));
+            Assert.IsTrue(certificate.MatchesHostname(name, allowWildcards: false, allowCommonName: false));
+            Assert.IsTrue(certificate.MatchesHostname("localhost", allowWildcards: false, allowCommonName: false));
+
+            foreach (var other in resourceNames.Where(other => other != name))
+            {
+                Assert.IsFalse(certificate.MatchesHostname($"{other}.dev.internal", allowWildcards: false, allowCommonName: false));
+            }
+        }
+    }
+
+    [TestMethod]
     public void SyntheticIdentityAndCertificateTrust_AreValidatedIndependently()
     {
         using var certificates = TestCertificates.Create();

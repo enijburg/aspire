@@ -18,6 +18,12 @@ Private keys are generated in a temporary directory, mounted
 read-only and removed after normal teardown. An interrupted or forcibly killed run
 may leave its temporary directory; remove it if needed. No keys are committed.
 
+Server certificates include the resource name, its Aspire container-network DNS
+name (`<resource>.dev.internal`) and the localhost/loopback addresses used by
+host-side tests. If supplying your own certificates, include the corresponding
+DNS names in their subject alternative names (SANs). Keep server hostname and
+custom-root validation enabled on all HTTPS hops.
+
 ## Run
 
 Install the .NET 10 SDK, matching Aspire 17.0.2 CLI and a Linux container runtime
@@ -60,6 +66,14 @@ are artificial strings; no external credentials or Azure resources are needed.
 An exact HTTP status is asserted when authentication succeeded and an HTTP
 response is available. TLS handshake rejection is asserted separately as a
 transport failure; this need not match Azure's exact failure response.
+
+## Troubleshooting forwarding failures
+
+A healthy resource only proves that its separate HTTP health listener responds.
+For HTTP 502, inspect the gateway's `Yarp.ReverseProxy.Forwarder` logs and the
+resolved `Gateway__BackendAddress` in the Aspire dashboard. Verify that the
+backend certificate SAN matches the destination hostname and that the backend
+trust root and outgoing client certificate are configured correctly.
 
 ## Scope
 

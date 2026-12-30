@@ -22,6 +22,10 @@ var gateway = builder.AddApplicationGatewaySimulator(
 All certificate and key arguments are paths relative to the AppHost directory
 (or absolute paths); files are mounted individually and read-only. Configure
 the certificate and key explicitly. No certificate bypass is used on either hop.
+When using an Aspire container endpoint as the backend, its server certificate
+must match the resolved container-network DNS name (for example,
+`backend.dev.internal`). The same requirement applies to the gateway certificate
+when another container uses the gateway's Aspire HTTPS endpoint.
 An explicit HTTP backend URL is also supported through `WithBackend(string)`
 when TLS options for that backend are not needed.
 

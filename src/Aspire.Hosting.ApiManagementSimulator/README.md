@@ -34,6 +34,9 @@ The simulator can instead run as a regular HTTPS reverse proxy without the
 synthetic key option. Configure an explicit server certificate and key.
 The HTTP health endpoint serves only GET /health; it cannot route API calls.
 Certificate paths are mounted individually and read-only.
+When using Aspire container endpoints, server certificates must match the resolved
+container-network DNS names (for example, `apim.dev.internal` for this gateway
+and `backend.dev.internal` for the backend). Hostname validation remains enabled.
 
 ## Supported policy subset
 
