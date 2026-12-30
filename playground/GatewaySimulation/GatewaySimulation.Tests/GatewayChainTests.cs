@@ -119,6 +119,7 @@ public sealed class GatewayChainTests
         var identity = await response.Content.ReadFromJsonAsync<IdentityResponse>();
         Assert.IsNotNull(identity);
         Assert.AreEqual("synthetic-alpha", identity.SyntheticKey);
+        Assert.AreEqual("synthetic-alpha", identity.BackendKey);
         Assert.AreEqual("simulated", identity.Policy);
         Assert.AreEqual("/identity", identity.Path);
         Assert.AreEqual(string.Empty, identity.Query);
@@ -133,6 +134,7 @@ public sealed class GatewayChainTests
         var identity = await response.Content.ReadFromJsonAsync<IdentityResponse>();
         Assert.IsNotNull(identity);
         Assert.AreEqual("synthetic-beta", identity.SyntheticKey);
+        Assert.AreEqual("synthetic-beta", identity.BackendKey);
     }
 
     [TracedTestMethod(HttpStatusCode.OK)]
@@ -144,6 +146,7 @@ public sealed class GatewayChainTests
         var identity = await response.Content.ReadFromJsonAsync<IdentityResponse>();
         Assert.IsNotNull(identity);
         Assert.AreEqual("synthetic-alpha", identity.SyntheticKey);
+        Assert.AreEqual("synthetic-alpha", identity.BackendKey);
         Assert.AreEqual("simulated", identity.Policy);
     }
 
@@ -161,6 +164,20 @@ public sealed class GatewayChainTests
         var identity = await response.Content.ReadFromJsonAsync<IdentityResponse>();
         Assert.IsNotNull(identity);
         Assert.AreEqual("synthetic-beta", identity.SyntheticKey);
+        Assert.AreEqual("synthetic-beta", identity.BackendKey);
+    }
+
+    [TracedTestMethod(HttpStatusCode.Forbidden)]
+    public async Task ApimIndependently_RejectsMappedHeaderWithoutTrustedSource()
+    {
+        using var client = _host!.CreateClient("apim-trusted-peer");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/test");
+        request.Headers.Add("X-Test-Mode", "allowed");
+        request.Headers.Add("X-Backend-Key", "synthetic-beta");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken());
+        using var response = await client.SendAsync(request);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
     [TracedTestMethod(HttpStatusCode.Unauthorized)]
@@ -272,6 +289,7 @@ public sealed class GatewayChainTests
         {
             request.Headers.Add("X-Synthetic-Key", new[] { "synthetic-beta", "synthetic-denied" });
             request.Headers.Add("X-Policy-Applied", "untrusted");
+            request.Headers.Add("X-Backend-Key", new[] { "synthetic-beta", "synthetic-denied" });
         }
         return await client.SendAsync(request);
     }
@@ -308,5 +326,5 @@ public sealed class GatewayChainTests
         });
     }
 
-    private sealed record IdentityResponse(string SyntheticKey, string Policy, string Query, string Path);
+    private sealed record IdentityResponse(string SyntheticKey, string BackendKey, string Policy, string Query, string Path);
 }

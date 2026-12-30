@@ -15,7 +15,8 @@ var app = builder.Build();
 GatewayRuntime.UseHealthListener(app);
 app.MapGet("/identity", (HttpContext context) =>
 {
-    var keys = context.Request.Headers["X-Synthetic-Key"];
+    // The sample backend authorizes against its own identity header, not the ingress name.
+    var keys = context.Request.Headers["X-Backend-Key"];
     if (keys.Count != 1 || !SyntheticKey.IsValid(keys[0]))
     {
         return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -23,7 +24,8 @@ app.MapGet("/identity", (HttpContext context) =>
 
     return Results.Json(new
     {
-        SyntheticKey = keys[0],
+        SyntheticKey = context.Request.Headers["X-Synthetic-Key"].ToString(),
+        BackendKey = keys[0],
         Policy = context.Request.Headers["X-Policy-Applied"].ToString(),
         Query = context.Request.QueryString.Value,
         Path = context.Request.Path.Value

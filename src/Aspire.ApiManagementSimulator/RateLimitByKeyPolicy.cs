@@ -140,21 +140,9 @@ internal sealed class RateLimitByKeyPolicy
         }
 
         // Recognize only these exact APIM expression shapes; never execute user-supplied code.
-        var header = Regex.Match(expression,
-            """\A@\(context\.Request\.Headers\.GetValueOrDefault\("([^"]+)",\s*""\)\)\z""",
-            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-        if (header.Success)
+        if (TrustedHeaderExpression.Compile(expression, protectedHeader) is { } header)
         {
-            var name = header.Groups[1].Value;
-            if (!string.Equals(name, protectedHeader, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("Only the authenticated synthetic key header may partition rate limits.");
-            }
-            return context =>
-            {
-                var values = context.Request.Headers[name];
-                return values.Count == 1 ? values[0] : null;
-            };
+            return header;
         }
 
         var jwt = Regex.Match(expression,

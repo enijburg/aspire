@@ -15,6 +15,9 @@
     <rate-limit-by-key calls="2" renewal-period="60"
         counter-key='@(((Jwt)context.Variables["jwt"]).Claims.GetValueOrDefault("sub", ""))'
         remaining-calls-header-name="X-RateLimit-Remaining" />
+    <set-header name="X-Backend-Key" exists-action="override">
+      <value>@(context.Request.Headers.GetValueOrDefault("X-Synthetic-Key", ""))</value>
+    </set-header>
     <set-header name="X-Policy-Applied" exists-action="override">
       <value>simulated</value>
     </set-header>

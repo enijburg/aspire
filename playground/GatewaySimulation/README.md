@@ -6,7 +6,7 @@ A standalone Aspire 17 / .NET 10 playground for the two gateway simulators.
 flowchart LR
     Client["MSTest client"] -->|mTLS| AG["Application Gateway simulator"]
     AG -->|mTLS and synthetic key| APIM["API Management simulator"]
-    APIM -->|mTLS and validated key| API["Backend API"]
+    APIM -->|mTLS and mapped backend key| API["Backend API"]
 ```
 
 The AppHost builds three Linux containers locally and uses a unique, short-lived
@@ -52,9 +52,9 @@ are artificial strings; no external credentials or Azure resources are needed.
 
 ## Expected coverage
 
-- Valid synthetic identities reach the backend unchanged.
+- Valid certificate-derived synthetic identities reach the backend under its own X-Backend-Key header; the original X-Synthetic-Key remains available for diagnostics.
 - Distinct client certificates keep identities separate across connection pools.
-- Injected duplicate identity and policy headers are overwritten.
+- Injected duplicate ingress identity, backend identity and policy headers are overwritten; a caller-supplied backend identity without a trusted source is rejected.
 - Missing, malformed, duplicate and unauthorized synthetic keys are denied.
 - Missing, expired and untrusted client certificates are rejected.
 - Direct API-management/backend requests with the wrong service peer are denied.

@@ -47,7 +47,7 @@ Empty sections and an empty `base` element are allowed (no inherited scopes).
 | Element | Supported behavior |
 | --- | --- |
 | check-header | Required literal header, optional literal values, explicit error status/message and ignore-case |
-| set-header | Literal override or delete, excluding the synthetic identity and transport headers |
+| set-header | Literal override/delete or mapping from the authenticated ingress identity to a different backend header; source and transport headers stay protected |
 | set-backend-service | A single static base-url, before other inbound policies; must agree with an explicit backend |
 | rewrite-uri | Literal path with optional query retention, no templates |
 | return-response | An error status and optional single-line literal response body |
@@ -58,6 +58,28 @@ Unsupported elements, attributes, expressions and protected header rewrites fail
 configuration rather than being ignored. The simulator does not implement the
 full APIM policy engine, general expression evaluation, subscription management,
 or multiple APIs/backends.
+
+### Mapping the authenticated identity to a backend header
+
+The Application Gateway simulator replaces the incoming synthetic identity
+header with the certificate-derived value. APIM validates the sending peer and
+the single source header before executing policies. The following inbound
+policy maps that trusted value to the backend's own header contract:
+
+```xml
+<set-header name="X-Backend-Key" exists-action="override">
+  <value>@(context.Request.Headers.GetValueOrDefault("X-Synthetic-Key", ""))</value>
+</set-header>
+```
+
+The source name must match the name passed to WithRequiredSyntheticKey.
+Mapping supports one value and override only, and removes all existing
+destination values to prevent injection. The protected source remains
+unchanged. Missing, malformed or duplicate source values fail closed with
+HTTP 403; a caller-supplied destination value is never used. Using a different
+untrusted source, mixing literal and dynamic values, or targeting protected
+or transport headers fails at configuration time. This is a narrow APIM
+expression subset, not a general C# interpreter.
 
 ### JWT validation
 
