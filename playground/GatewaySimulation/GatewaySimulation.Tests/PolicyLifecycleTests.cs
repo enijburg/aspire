@@ -39,6 +39,19 @@ public sealed class PolicyLifecycleTests
     }
 
     [TestMethod]
+    public async Task OversizedRequestBody_StopsBeforeBackend()
+    {
+        using var config = new PolicyFile("""
+            <policies><inbound><set-variable name="payload" value='@(context.Request.Body?.As&lt;string&gt;(preserveContent: true))'/>
+            </inbound></policies>
+            """);
+        var context = Context(new string('x', 1024 * 1024 + 1));
+        await InboundPolicy.Load(config.Path, null).ExecuteAsync(context,
+            () => throw new AssertFailedException("Oversized body must not be forwarded."));
+        Assert.AreEqual(413, context.Response.StatusCode);
+    }
+
+    [TestMethod]
     public async Task NamedValue_IsDataNotExecutableSource()
     {
         using var config = new PolicyFile("""

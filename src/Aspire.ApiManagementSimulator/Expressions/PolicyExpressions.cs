@@ -83,6 +83,8 @@ internal sealed class PolicyExpressions(PolicySettings settings)
             {
                 var value = literal.Token.Value;
                 if (literal.IsKind(SyntaxKind.NullLiteralExpression)) return _ => null;
+                if (literal.IsKind(SyntaxKind.TrueLiteralExpression)) return _ => true;
+                if (literal.IsKind(SyntaxKind.FalseLiteralExpression)) return _ => false;
                 if (value is string text) { var expanded = settings.Expand(text); return _ => expanded; }
                 if (value is bool or int or long or double or decimal) return _ => value;
                 throw Unsupported();
