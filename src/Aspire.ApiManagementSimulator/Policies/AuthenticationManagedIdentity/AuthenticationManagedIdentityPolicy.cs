@@ -25,12 +25,12 @@ internal static class AuthenticationManagedIdentityPolicy
             }
             catch (InvalidOperationException) when (ignore)
             {
-                if (name is not null) context.Variables[name] = null;
+                if (name is not null) context.AssignVariable(name, null);
                 return null;
             }
             if (name is not null)
             {
-                context.Variables[name] = token;
+                context.AssignVariable(name, token);
                 return null;
             }
             return "Bearer " + token;

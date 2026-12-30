@@ -14,6 +14,7 @@ namespace Aspire.ApiManagementSimulator;
 // constructors or arbitrary CLR method invocation are ever used.
 internal sealed class PolicyExpressions(PolicySettings settings)
 {
+    private HashSet<string> _localNames = new(StringComparer.Ordinal);
     internal bool UsesBody { get; private set; }
 
     internal Func<PolicyContext, object?> Compile(string source)
@@ -31,6 +32,8 @@ internal sealed class PolicyExpressions(PolicySettings settings)
         if (syntax.ContainsDiagnostics || syntax.DescendantNodesAndSelf().Take(1025).Count() > 1024 ||
             syntax.DescendantNodes().Any(node => node.Ancestors().Take(65).Count() > 64))
             throw Unsupported();
+        _localNames = syntax.DescendantNodes().OfType<VariableDeclaratorSyntax>()
+            .Select(variable => variable.Identifier.ValueText).ToHashSet(StringComparer.Ordinal);
         if (syntax is ExpressionSyntax expression)
         {
             var evaluate = Build(expression);
@@ -87,6 +90,8 @@ internal sealed class PolicyExpressions(PolicySettings settings)
             case IdentifierNameSyntax identifier:
             {
                 var name = identifier.Identifier.ValueText;
+                if (name is not ("context" or "String" or "DateTime" or "StringComparison" or "Newtonsoft") && !_localNames.Contains(name))
+                    throw Unsupported();
                 return frame => name switch
                 {
                     "context" => frame.Context,
@@ -322,6 +327,7 @@ internal sealed class PolicyExpressions(PolicySettings settings)
             (Dictionary<string, object?> variables, "GetValueOrDefault", 2) =>
                 variables.TryGetValue(AsString(args[0]), out var value) ? Cast(value, type) : args[1],
             (Dictionary<string, object?> variables, "ContainsKey", 1) => variables.ContainsKey(AsString(args[0])),
+            (ValidatedPolicyJwt jwt, "GetValueOrDefault", 2) => Claim(jwt, AsString(args[0])) ?? args[1],
             (IHeaderDictionary headers, "GetValueOrDefault", 2) =>
                 headers.TryGetValue(AsString(args[0]), out var value) && value.Count == 1 ? value[0] : args[1],
             (IQueryCollection query, "GetValueOrDefault", 2) =>
@@ -337,11 +343,17 @@ internal sealed class PolicyExpressions(PolicySettings settings)
             (string text, "ToUpper" or "ToUpperInvariant", 0) => text.ToUpperInvariant(),
             (string text, "Trim", 0) => text.Trim(),
             (JsonObject json, "ToString", 1) when args[0] is StaticType.Indented =>
-                json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
+                json.ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default) { WriteIndented = true }),
             (_, "ToString", 0) => AsString(receiver),
             (_, "ToString", 1) when args[0] is string format && format.Length <= 32 => Format(receiver, format),
             _ => throw Unsupported()
         };
+    }
+
+    private static string? Claim(ValidatedPolicyJwt jwt, string name)
+    {
+        var values = jwt.Principal.FindAll(name).Select(claim => claim.Value).ToArray();
+        return values.Length == 1 ? values[0] : null;
     }
 
     private static object? Cast(object? value, string? type) => type switch
@@ -354,6 +366,7 @@ internal sealed class PolicyExpressions(PolicySettings settings)
         "long" when value is long or int => Convert.ToInt64(value, CultureInfo.InvariantCulture),
         "IResponse" when value is null or PolicyHttpResponse => value,
         "JObject" when value is null or JsonObject => value,
+        "Jwt" when value is ValidatedPolicyJwt => value,
         _ => throw Unsupported()
     };
 
@@ -373,12 +386,13 @@ internal sealed class PolicyExpressions(PolicySettings settings)
             "RequestId" or "Timestamp" or "Elapsed" or "LastError" or "Headers" or "Body" or "Method" or "OriginalUrl" or
             "Url" or "IpAddress" or "MatchedParameters" or "Query" or "StatusCode" or "Id" or "TotalMilliseconds" or
             "UtcNow" or "Ordinal" or "OrdinalIgnoreCase" or "Json" or "Formatting" or "Indented" or
-            "Source" or "Reason" or "Message" or "Section"))
+            "Source" or "Reason" or "Message" or "Section" or "Claims"))
             throw Unsupported();
     }
 
     private static object? ReadMember(object? receiver, string name, Frame frame) => (receiver, name) switch
     {
+        (ValidatedPolicyJwt jwt, "Claims") => jwt,
         (PolicyContext context, "Request") => new RequestView(context),
         (PolicyContext context, "Response") => new ResponseView(context),
         (PolicyContext context, "Variables") => context.Variables,

@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using System.Security.Cryptography.X509Certificates;
 using Aspire.GatewaySimulators;
 using Aspire.Hosting.Testing;
@@ -43,7 +44,7 @@ public sealed class GatewayChainTests
         string Cert(string name) => Path.Combine(certificateDirectory, name + ".pem");
         string Key(string name) => Path.Combine(certificateDirectory, name + ".key");
         _roots = CertificateTrust.LoadRoots(Cert("server-ca"));
-        foreach (var name in new[] { "alpha", "beta", "denied", "missing-key", "invalid-key", "duplicate-key", "expired", "untrusted", "other-peer", "appgw-peer" })
+        foreach (var name in new[] { "alpha", "beta", "denied", "missing-key", "invalid-key", "duplicate-key", "expired", "untrusted", "other-peer", "appgw-peer", "apim-peer" })
         {
             Clients.Add(name, GatewayTls.LoadCertificate(Cert(name), Key(name)));
         }
@@ -69,6 +70,7 @@ public sealed class GatewayChainTests
             .WithResourceClient("apim-trusted-peer", "apim", () => Handler("appgw-peer"))
             .WithResourceClient("apim-direct", "apim", () => Handler("other-peer"))
             .WithResourceClient("backend-direct", "backend", () => Handler("other-peer"))
+            .WithResourceClient("policy-fixtures", "policy-fixtures", () => Handler("apim-peer"))
             .WithResourceClient("apim-health", "apim", () => new HttpClientHandler { UseProxy = false },
                 schemePreference: "http", endpointName: "health");
 
@@ -283,6 +285,98 @@ public sealed class GatewayChainTests
         using var response = await client.GetAsync("/api/identity");
         TestActivityScope.ReportStatusCode(response.StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task TokenExchange_PreservesBodyAndPublishesAuthenticatedSyntheticLog()
+    {
+        const string payload = """{"clientCode":"synthetic-client","message":"synthetic-payload"}""";
+        using var response = await SendExchangeAsync("exchange", payload);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.IsTrue(response.Headers.Contains("X-Content-Type-Options"));
+        var result = await response.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.IsNotNull(result);
+        Assert.AreEqual("synthetic-client", result["client"]?.ToString());
+        Assert.AreEqual(payload, result["body"]?.ToString());
+        Assert.IsFalse(result["subscriptionHeaderPresent"]!.GetValue<bool>());
+        var log = await ReadLogAsync(response);
+        Assert.AreEqual("synthetic-api", log["apiId"]?.ToString());
+        Assert.AreEqual("synthetic-product", log["productId"]?.ToString());
+        Assert.AreEqual(payload, log["requestBody"]?.ToString());
+        Assert.AreEqual(200, log["statusCode"]!.GetValue<int>());
+        StringAssert.DoesNotContain(log.ToJsonString(), "synthetic-access");
+        StringAssert.DoesNotContain(log.ToJsonString(), "Bearer ");
+    }
+
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task TokenExchange_UsesQueryFallback()
+    {
+        using var response = await SendExchangeAsync("exchange", null, "?clientCode=synthetic-client");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [TracedTestMethod(HttpStatusCode.BadRequest)]
+    public async Task MissingSyntheticParameter_ShortCircuitsBeforeBackendAndOutbound()
+    {
+        using var response = await SendExchangeAsync("exchange", "{}");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.AreEqual("Missing synthetic client code", await response.Content.ReadAsStringAsync());
+        Assert.IsFalse(response.Headers.Contains("X-Policy-Request-Id"));
+    }
+
+    [TracedTestMethod(HttpStatusCode.BadGateway)]
+    public async Task FailedTokenServiceResponse_IsRejectedWithoutForwarding()
+    {
+        using var response = await SendExchangeAsync("exchange", """{"clientCode":"synthetic-client"}""",
+            access: "synthetic-invalid");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.IsFalse(response.Headers.Contains("X-Policy-Request-Id"));
+    }
+
+    [TracedTestMethod(HttpStatusCode.InternalServerError)]
+    public async Task MalformedTokenResponse_ExecutesOnErrorAndLogsOnlySanitizedMetadata()
+    {
+        using var response = await SendExchangeAsync("failure", """{"alternateCode":"synthetic-client"}""");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.AreEqual("Synthetic policy failure", await response.Content.ReadAsStringAsync());
+        var log = await ReadLogAsync(response);
+        Assert.AreEqual("inbound", log["section"]?.ToString());
+        Assert.AreEqual("PolicyExecutionFailure", log["reason"]?.ToString());
+        Assert.IsFalse(log.ContainsKey("requestBody"));
+    }
+
+    private static async Task<HttpResponseMessage> SendExchangeAsync(string scenario, string? body,
+        string query = "", string access = "synthetic-access")
+    {
+        using var client = _host!.CreateClient("alpha");
+        using var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, "/api/test" + query);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken());
+        request.Headers.Add("X-Test-Mode", "allowed");
+        request.Headers.Add("X-Test-Scenario", scenario);
+        request.Headers.Add("X-Synthetic-Subscription", access);
+        if (body is not null) request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<JsonObject> ReadLogAsync(HttpResponseMessage response)
+    {
+        var requestId = response.Headers.GetValues("X-Policy-Request-Id").Single();
+        using var client = _host!.CreateClient("policy-fixtures");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!timeout.IsCancellationRequested)
+        {
+            using var log = await client.GetAsync("/synthetic/logs/" + requestId, timeout.Token);
+            if (log.StatusCode == HttpStatusCode.OK)
+                return (await log.Content.ReadFromJsonAsync<JsonObject>(timeout.Token))!;
+            Assert.AreEqual(HttpStatusCode.NotFound, log.StatusCode);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), timeout.Token);
+        }
+        throw new AssertFailedException("Expected a synthetic log delivery.");
     }
 
     private static HttpMessageHandler Handler(string? identity)

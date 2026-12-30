@@ -29,7 +29,30 @@ var backend = builder.AddDockerfile("backend", root,
     .WithEnvironment("Gateway__ServerKey", "/certificates/server.key")
     .WithEnvironment("Gateway__RequireClientCertificate", "true")
     .WithEnvironment("Gateway__TrustedClientCa", "/certificates/client-ca.pem")
-    .WithEnvironment("Gateway__TrustedClientCertificate", "/certificates/trusted-client.pem");
+    .WithEnvironment("Gateway__TrustedClientCertificate", "/certificates/trusted-client.pem")
+    .WithBindMount(Key("synthetic-exchange"), "/certificates/exchange.key", isReadOnly: true)
+    .WithEnvironment("SyntheticFixture__ExchangeKey", "/certificates/exchange.key");
+
+var fixtures = builder.AddDockerfile("policy-fixtures", root,
+        "playground/GatewaySimulation/GatewaySimulation.Api/Dockerfile")
+    .WithHttpsEndpoint(targetPort: 8443, name: "https", isProxied: false)
+    .WithHttpEndpoint(targetPort: 8080, name: "health")
+    .WithHttpHealthCheck("/health", endpointName: "health")
+    .WithOtlpExporter()
+    .WithBindMount(Cert("policy-fixtures"), "/certificates/server.pem", isReadOnly: true)
+    .WithBindMount(Key("policy-fixtures"), "/certificates/server.key", isReadOnly: true)
+    .WithBindMount(Cert("peer-ca"), "/certificates/client-ca.pem", isReadOnly: true)
+    .WithBindMount(Cert("apim-peer"), "/certificates/trusted-client.pem", isReadOnly: true)
+    .WithBindMount(Key("synthetic-exchange"), "/certificates/exchange.key", isReadOnly: true)
+    .WithBindMount(Key("synthetic-identity"), "/certificates/identity.key", isReadOnly: true)
+    .WithEnvironment("Gateway__ServerCertificate", "/certificates/server.pem")
+    .WithEnvironment("Gateway__ServerKey", "/certificates/server.key")
+    .WithEnvironment("Gateway__RequireClientCertificate", "true")
+    .WithEnvironment("Gateway__TrustedClientCa", "/certificates/client-ca.pem")
+    .WithEnvironment("Gateway__TrustedClientCertificate", "/certificates/trusted-client.pem")
+    .WithEnvironment("SyntheticFixture__Enabled", "true")
+    .WithEnvironment("SyntheticFixture__ExchangeKey", "/certificates/exchange.key")
+    .WithEnvironment("SyntheticFixture__IdentityKey", "/certificates/identity.key");
 
 var apim = builder.AddApiManagementSimulator("apim", dockerBuildContext: root)
     .WithBackend(backend.GetEndpoint("https"))
@@ -43,8 +66,16 @@ var apim = builder.AddApiManagementSimulator("apim", dockerBuildContext: root)
     .WithBackendClientCertificate(Cert("apim-peer"), Key("apim-peer"))
     .WithRoutePrefix("/api")
     .WithJwtSigningKeyFile(Path.Combine(certificates, "dev-jwt-signing.key"))
+    .WithPolicyEndpoint("SyntheticFixtureUrl", fixtures.GetEndpoint("https"))
+    .WithNamedValue("SyntheticLoggingEnabled", "true")
+    .WithPolicyMetadata("synthetic-api", "synthetic-operation", "synthetic-product", "synthetic-subscription")
+    .WithPolicyRequestTrust(Cert("server-ca"))
+    .WithPolicyRequestClientCertificate(Cert("apim-peer"), Key("apim-peer"))
+    .WithSimulatedManagedIdentity(Key("synthetic-identity"), "synthetic-identity-issuer",
+        "synthetic-gateway", "urn:synthetic:collector")
     .WithPolicyFile(policyPath)
-    .WaitFor(backend);
+    .WaitFor(backend)
+    .WaitFor(fixtures);
 
 var appgw = builder.AddApplicationGatewaySimulator("appgw", dockerBuildContext: root)
     .WithBackend(apim.GetEndpoint("https"))
@@ -61,6 +92,7 @@ builder.AddDotnetProject("tests", "../GatewaySimulation.Tests/GatewaySimulation.
     .WithReference(appgw)
     .WithReference(apim)
     .WithReference(backend.GetEndpoint("https"))
+    .WithReference(fixtures.GetEndpoint("https"))
     .WithEnvironment("GatewaySimulation__CertificateDirectory", certificates)
     .WaitFor(appgw)
     .WithEnvironment("ASPIRE_INTEGRATION_TEST_MODE", "apphost")

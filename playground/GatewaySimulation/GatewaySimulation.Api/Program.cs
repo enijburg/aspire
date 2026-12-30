@@ -1,4 +1,5 @@
 using Aspire.GatewaySimulators;
+using GatewaySimulation.Api;
 
 var builder = WebApplication.CreateBuilder(args);
 var options = builder.Configuration.GetSection("Gateway").Get<GatewayOptions>() ?? new();
@@ -31,4 +32,5 @@ app.MapGet("/identity", (HttpContext context) =>
         Path = context.Request.Path.Value
     });
 });
+SyntheticPolicyFixtures.Map(app);
 await app.RunAsync();

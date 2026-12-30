@@ -87,10 +87,18 @@ internal sealed class PolicyContext
         await Http.Response.Body.WriteAsync(body.Bytes, Http.RequestAborted);
     }
 
+    internal void AssignVariable(string name, object? value)
+    {
+        if (Variables.TryGetValue(name, out var previous) && previous is ValidatedPolicyJwt)
+            throw new InvalidOperationException("Validated JWT variables cannot be overwritten.");
+        Variables[name] = value;
+    }
+
     internal string? Metadata(string name) =>
         Settings.Options.PolicyMetadata.TryGetValue(name, out var value) ? value : null;
 }
 
+internal sealed record ValidatedPolicyJwt(System.Security.Claims.ClaimsPrincipal Principal);
 internal sealed record PolicyError(string Source, string Reason, string Message, string Section);
 internal sealed record PolicyBody(byte[] Bytes)
 {

@@ -236,6 +236,7 @@ internal sealed class ValidateJwtPolicy
                                 context.Items[ValidatedTokens] = stored;
                             }
                             ((Dictionary<string, ClaimsPrincipal>)stored!)[variable] = principal;
+                            PolicyContext.Get(context).Variables[variable] = new ValidatedPolicyJwt(principal);
                         }
                         return true;
                     }

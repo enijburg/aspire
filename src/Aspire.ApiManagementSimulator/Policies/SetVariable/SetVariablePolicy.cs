@@ -22,7 +22,7 @@ internal static class SetVariablePolicy
                 throw new InvalidOperationException("Only scalar policy variables may be assigned.");
             if (context.Variables.TryGetValue(name, out var previous) && previous is PolicyHttpResponse)
                 throw new InvalidOperationException("Response variables cannot be overwritten by set-variable.");
-            context.Variables[name] = result;
+            context.AssignVariable(name, result);
             return Task.FromResult(true);
         };
     }

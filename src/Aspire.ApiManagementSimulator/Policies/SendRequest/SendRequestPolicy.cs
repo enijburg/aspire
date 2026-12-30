@@ -84,7 +84,7 @@ internal sealed class SendRequestPolicy
             foreach (var name in new[] { "Accept", "Accept-Language", "Content-Type" })
                 if (http.Request.Headers.TryGetValue(name, out var value)) headers[name] = value;
         foreach (var header in _headers) header(context, headers);
-        if (_identity?.Invoke(context) is { } token) headers.Authorization = token;
+        if (_identity?.Invoke(context) is { } token) headers["Authorization"] = token;
         var body = _body is not null ? PolicyBody.FromText(_body(context)).Bytes :
             _copy && context.Section is "inbound" or "backend" ? context.RequestBody?.Bytes : null;
         var request = new PolicyHttpRequest(url, method, headers.ToDictionary(pair => pair.Key,
@@ -96,12 +96,12 @@ internal sealed class SendRequestPolicy
         }
         try
         {
-            context.Variables[_variable!] = await services.SendAsync(request, http.RequestAborted);
+            context.AssignVariable(_variable!, await services.SendAsync(request, http.RequestAborted));
         }
         catch (Exception exception) when (_ignore && !http.RequestAborted.IsCancellationRequested &&
             exception is HttpRequestException or IOException or OperationCanceledException)
         {
-            context.Variables[_variable!] = null;
+            context.AssignVariable(_variable!, null);
         }
         return true;
     }

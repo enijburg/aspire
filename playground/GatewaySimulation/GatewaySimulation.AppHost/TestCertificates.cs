@@ -27,7 +27,7 @@ public sealed class TestCertificates : IDisposable
             using var peerCa = CreateCa("peer-ca", now, result.RootDirectory);
             using var otherCa = CreateCa("other-ca", now, result.RootDirectory);
 
-            foreach (var name in new[] { "appgw", "apim", "backend" })
+            foreach (var name in new[] { "appgw", "apim", "backend", "policy-fixtures" })
             {
                 CreateLeaf(result.RootDirectory, name, serverCa, now, server: true);
             }
@@ -52,12 +52,14 @@ public sealed class TestCertificates : IDisposable
             var publicKey = jwtKey.ExportParameters(false);
             File.WriteAllText(Path.Combine(result.RootDirectory, "jwt-signing.n"), Base64Url(publicKey.Modulus!));
             File.WriteAllText(Path.Combine(result.RootDirectory, "jwt-signing.e"), Base64Url(publicKey.Exponent!));
-            var devKeyFile = Path.Combine(result.RootDirectory, "dev-jwt-signing.key");
             var fileOptions = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
             if (!OperatingSystem.IsWindows())
                 fileOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            using (var writer = new StreamWriter(new FileStream(devKeyFile, fileOptions)))
+            foreach (var name in new[] { "dev-jwt-signing.key", "synthetic-exchange.key", "synthetic-identity.key" })
+            {
+                using var writer = new StreamWriter(new FileStream(Path.Combine(result.RootDirectory, name), fileOptions));
                 writer.Write(JwtTokenFactory.GenerateSigningKey());
+            }
             return result;
         }
         catch
