@@ -3,18 +3,26 @@
 A standalone, development-only HTTPS reverse proxy built with Kestrel and YARP.
 Use the C# Aspire 17 hosting extension from an AppHost targeting .NET 10.
 
+## Configuration
+
+Every gateway uses a named topology: HTTPS listeners, backend pools, backend
+settings and prioritized routing rules. A basic single-backend configuration
+uses the same model:
+
 ```csharp
 using Aspire.Hosting.ApplicationGatewaySimulator;
 
 var gateway = builder.AddApplicationGatewaySimulator(
         "appgw", dockerBuildContext: repositoryRoot)
-    .WithBackend(backend.GetEndpoint("https"))
-    .WithServerCertificate("certs/server.pem", "certs/server.key")
-    .WithMutualTls()
-    .WithTrustedClientCa("certs/client-ca.pem")
+    .WithListener("ingress", "certs/server.pem", "certs/server.key",
+        authentication: "Strict")
+    .WithListenerTrust("ingress", "certs/client-ca.pem")
     .WithSyntheticKeyHeader()
-    .WithBackendTrust("certs/backend-ca.pem")
-    .WithBackendClientCertificate("certs/peer.pem", "certs/peer.key")
+    .WithBackendDestination("backend", "primary", backend.GetEndpoint("https"))
+    .WithBackendSettings("https", hostSelection: "BackendAddress", probe: "ready")
+    .WithBackendSettingsTrust("https", "certs/backend-ca.pem")
+    .WithHealthProbe("ready", "/health/ready", host: "backend.dev.internal")
+    .WithRoutingRule("backend", "ingress", 100, "backend", "https")
     .WithExternalHttpsEndpoint()
     .WaitFor(backend);
 ```
@@ -23,27 +31,24 @@ All certificate and key arguments are paths relative to the AppHost directory
 (or absolute paths); files are mounted individually and read-only. Configure
 the certificate and key explicitly. No certificate bypass is used on either hop.
 When using an Aspire container endpoint as the backend, its server certificate
-must match the resolved container-network DNS name (for example,
-`backend.dev.internal`). The same requirement applies to the gateway certificate
-when another container uses the gateway's Aspire HTTPS endpoint.
-HTTPS is required by default. A plaintext HTTP backend requires the explicit
-local-test opt-in `WithInsecureHttpBackend()` and cannot use backend TLS options.
+must match the selected TLS SNI (by default derived from the backend HTTP Host);
+for example, `backend.dev.internal`. The same requirement applies to the
+gateway certificate when another container uses the gateway's HTTPS endpoint.
+HTTPS is required by default; plaintext backends require
+`WithBackendSettings(..., allowHttp: true)` and cannot use backend TLS options.
 
 The optional synthetic identity is read from exactly one X.500 subject serialNumber
 attribute. It is an arbitrary test identifier consisting of ASCII letters, digits,
 dash, underscore or period, up to 128 characters. Enabling the header requires
-client mTLS. Any caller-supplied value of that header is removed, and the trusted
-value replaces it. Invalid, missing and ambiguous values are denied. Inbound
-certificates are validated against the specified CA, with client-authentication EKU
-required. An optional exact peer certificate can also be pinned.
+strict client mTLS on every listener. Caller-supplied values of the configured
+header are removed and replaced with the trusted identity. Invalid, missing or
+ambiguous identities are denied. Inbound certificates are validated against the
+specified CA, with client-authentication EKU required.
 
-The separate, HTTP health listener serves only GET /health and cannot reach the
+The separate HTTP health listener serves only GET /health and cannot reach the
 data plane. The HTTPS listener is proxyless to preserve TLS termination in Kestrel.
 Only the HTTPS data plane is marked external by `WithExternalHttpsEndpoint`.
 Aspire endpoint visibility is not a security boundary.
-
-Additional options: `WithRoutePrefix`, `WithBackendTimeout`,
-`WithTrustedClientCertificate`, and `WithBackendTrust`.
 
 ## Build and reuse
 
@@ -58,32 +63,24 @@ dotnet pack src/Aspire.Hosting.ApplicationGatewaySimulator/Aspire.Hosting.Applic
 
 The hosting project is independently packable. The package and default image tag
 are derived from GatewaySimulatorVersion in Directory.Build.props. No image is published by this
-feature; without a build context the integration uses the locally tagged image.
+feature; without a build context the integration uses the locally tagged image. Rebuild
+the local image after updating the package or changing the topology model.
 
-## Limits
+## Azure v2 behavior
 
-The original profile is a test-only behavioral implementation with one destination and one path
-prefix. The optional named v2 profile below extends that model; neither is a complete Application Gateway or WAF emulator. Short-lived test
-certificates are used without online revocation checks. For production
-conformance, run separate tests against the actual deployed gateway.
-See the [playground](../../playground/GatewaySimulation/README.md).
-
-## Azure v2 behavioral compatibility
-
-The original single-backend API remains unchanged, including optional local
-peer-certificate authentication. That profile is intentionally stricter than
-Azure: Azure Application Gateway does **not** present a client certificate to
-its backend. Select the new v2 profile explicitly using
-`WithAzureCompatibility()`, or configure a named topology. In Azure mode,
-backend client certificates and exact incoming leaf pins are rejected. The
-legacy profile is retained for isolated test chains, not Azure conformance.
+Azure Application Gateway does **not** present a client certificate to its
+backend. Outgoing TLS authenticates the backend server by default.
+For isolated synthetic chains that deliberately require peer authentication,
+`WithSimulatorBackendClientCertificate("https", "certs/peer.pem", "certs/peer.key")`
+is an explicit development-only extension of one backend settings object;
+it is not Azure-compatible behavior and must not be used to qualify Azure
+conformance. There is no separate runtime or compatibility mode.
 
 A named topology maps to Azure concepts without introducing APIM-specific
 policy execution. For example (all names are synthetic):
 
 ```csharp
 var gateway = builder.AddApplicationGatewaySimulator("gateway", dockerBuildContext: repositoryRoot)
-    .WithAzureCompatibility()
     .WithListener("secure", "certs/gateway.pem", "certs/gateway.key",
         ["api.synthetic.test"], authentication: "Strict")
     .WithListenerTrust("secure", "certs/client-ca.pem", verifyIssuerDn: true)
@@ -134,8 +131,7 @@ topology. Its object names correspond to the fluent methods:
 URLs), `BackendSettings`, `RoutingRules` (ordered `Paths`), `HealthProbes`,
 and `RewriteRuleFiles`. Absolute certificate paths refer to the container;
 use the mounting extensions for local certificate/key files and endpoint
-references for dynamic Aspire addresses. Do not mix named topology
-configuration with the old global listener/backend setters.
+references for dynamic Aspire addresses. The topology is bound from `Gateway:ApplicationGateway`; the former root-level listener/backend settings are rejected.
 
 ### Rewrite rule sets
 
@@ -190,7 +186,7 @@ the dedicated synthetic key and the gateway trace ID cannot be rewritten.
 Use `WithSyntheticKeyHeader` for exactly-one-attribute validation; a regex
 capture alone is not equivalent to that validation.
 
-The v2 profile creates Azure-style forwarding headers (including original
+The gateway creates Azure-style forwarding headers (including original
 URL/host, client address/port and gateway trace ID) and correlates the trace
 ID with OpenTelemetry. It replaces caller-supplied forwarding metadata
 rather than trusting a forwarded chain; the port is the actual local
@@ -200,10 +196,10 @@ listener port, which may differ from Aspire's published host port.
 
 This is not a full Azure implementation. Strict certificate checks use the
 existing explicit development CA trust path; online OCSP is not simulated.
-The development-only profile preserves older outgoing mTLS behavior.
-The v2 model supports HTTPS data listeners (HTTP backend is opt-in).
+Outgoing peer mTLS is available only through the explicit simulator extension.
+The gateway supports HTTPS data listeners (HTTP backend is opt-in).
 Wildcard host matching is limited to leading `*.`; probe body scanning is
 bounded to 64 KiB of text. Azure exact PEM formatting, all RE2 constructs,
 multi-instance probe timing, JA4, WAF and infrastructure behavior are not
 claimed. Verify deployment-specific TLS/status behavior on the actual
-gateway. Azure compatibility mode is opt-in to preserve existing callers.
+gateway. See the [playground](../../playground/GatewaySimulation/README.md).

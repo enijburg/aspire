@@ -18,12 +18,8 @@ internal static class BackendTransport
             AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(settings.TimeoutSeconds)
         };
-        tls.CreateBackendConfiguration(new GatewayOptions
-        {
-            BackendCa = settings.TrustedCa,
-            BackendClientCertificate = settings.ClientCertificate,
-            BackendClientKey = settings.ClientKey
-        })(handler);
+        tls.CreateBackendConfiguration(settings.TrustedCa, settings.SimulatorClientCertificate,
+            settings.SimulatorClientKey)(handler);
         if (sni is not null)
         {
             // The HTTP Host header and TLS SNI are independently configurable. An

@@ -44,12 +44,8 @@ internal sealed class PolicyServices : IAsyncDisposable
         };
         try
         {
-            _tls.CreateBackendConfiguration(new GatewayOptions
-            {
-                BackendCa = options.PolicyRequestCa,
-                BackendClientCertificate = options.PolicyRequestCertificate,
-                BackendClientKey = options.PolicyRequestKey
-            })(handler);
+            _tls.CreateBackendConfiguration(options.PolicyRequestCa, options.PolicyRequestCertificate,
+                options.PolicyRequestKey)(handler);
             _client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         }
         catch

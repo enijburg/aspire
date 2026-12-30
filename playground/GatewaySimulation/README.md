@@ -5,15 +5,17 @@ A standalone Aspire 17 / .NET 10 playground for the two gateway simulators.
 ```mermaid
 flowchart LR
     Client["MSTest client"] -->|mTLS| AG["Application Gateway simulator"]
-    AG -->|mTLS and synthetic key| APIM["API Management simulator"]
+    AG -->|Local-only peer mTLS and synthetic key| APIM["API Management simulator"]
     APIM -->|mTLS and mapped backend key| API["Backend API"]
 ```
 
-The AppHost builds four Linux containers locally and uses a unique, short-lived
+The AppHost builds the simulator and synthetic fixture Linux containers locally and uses a unique, short-lived
 test PKI for each execution. There are separate trust roots for servers,
 external clients and service peers. Internal listeners pin the expected peer
 certificate, preventing callers from bypassing the proxy chain even if they can
-reach mapped ports. The development containers run as root to read owner-only test key files on bind mounts.
+reach mapped ports. The first AppGW uses the same named v2 topology as the independent
+Azure-compatible fixture; only the first explicitly enables the simulator-only
+backend client certificate. The development containers run as root to read owner-only test key files on bind mounts.
 Private keys are generated in a temporary directory, mounted
 read-only and removed after normal teardown. An interrupted or forcibly killed run
 may leave its temporary directory; remove it if needed. No keys are committed. A separate per-run RSA signing key generates test JWTs; only its public modulus and exponent are inserted into the mounted APIM policy.
@@ -45,7 +47,7 @@ Set-Location playground/GatewaySimulation/GatewaySimulation.AppHost
 aspire run
 ```
 
-Wait until the three gateway resources are healthy, then explicitly start
+Wait until the gateway and fixture resources are healthy, then explicitly start
 the tests resource. Tests use independently configured named clients, with
 custom CA validation and no server certificate bypass. All test identities
 are artificial strings; no external credentials or Azure resources are needed.
@@ -67,16 +69,20 @@ are artificial strings; no external credentials or Azure resources are needed.
 - Custom chain validation requires appropriate EKU and enforces certificate hostname.
 
 An exact HTTP status is asserted when authentication succeeded and an HTTP
-response is available. TLS handshake rejection is asserted separately as a
-transport failure; this need not match Azure's exact failure response.
+response is available. The AppGW strict listener rejects missing or invalid certificates with HTTP 400 when
+the TLS stack permits an HTTP response; handshake rejection is also accepted.
+Direct attempts against pinned APIM/backend listeners remain TLS failures.
 
 ## Troubleshooting forwarding failures
 
 A healthy resource only proves that its separate HTTP health listener responds.
-For HTTP 502, inspect the gateway's `Yarp.ReverseProxy.Forwarder` logs and the
-resolved `Gateway__BackendAddress` in the Aspire dashboard. Verify that the
+For HTTP 502, inspect active backend probe transitions, the gateway's
+`Yarp.ReverseProxy.Forwarder` logs and the resolved named backend destination
+under `Gateway__ApplicationGateway__BackendPools` in the Aspire dashboard. Verify that the
 backend certificate SAN matches the destination hostname and that the backend
-trust root and outgoing client certificate are configured correctly.
+trust root and, only for the local pinned chain, the simulator outgoing client
+certificate are configured correctly. APIM readiness is probed on its HTTPS
+data plane; the expected 403 for a peer without a synthetic identity denotes readiness.
 
 ## Scope
 
@@ -116,8 +122,7 @@ generated and mounted read-only for each run.
 The XML uses synthetic request/metadata names and covers typed variables,
 named values, multi-statement extraction, nested choose, send-request,
 response JSON extraction, dynamic Authorization override, credential removal,
-backend/outbound/on-error stages and asynchronous one-way logging. Ordinary
-legacy gateway tests continue to exercise the original inbound policies.
+backend/outbound/on-error stages and asynchronous one-way logging. The pinned named gateway chain continues to exercise the original inbound policies.
 Payload logging is explicitly enabled only in this synthetic fixture.
 
 
