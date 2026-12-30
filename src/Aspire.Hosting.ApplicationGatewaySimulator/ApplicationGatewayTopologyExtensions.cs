@@ -9,10 +9,10 @@ public static class ApplicationGatewayTopologyExtensions
 {
     private const string Prefix = "ApplicationGateway__";
 
-    /// <summary>Enables the Azure v2 behavioral model; false enables explicitly simulator-only extensions.</summary>
-    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithAzureCompatibility(
-        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, bool enabled = true) =>
-        Set(resource, "AzureCompatibility", enabled.ToString());
+    /// <summary>Extracts exactly one synthetic identity from a strictly authenticated certificate and replaces the inbound header.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithSyntheticKeyHeader(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string headerName = "X-Synthetic-Key") =>
+        Set(resource, "SyntheticKeyHeader", headerName);
 
     /// <summary>Mounts a static JSON topology; named configuration extensions can supply dynamic Aspire endpoints and certificates.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithGatewayConfiguration(
@@ -90,6 +90,17 @@ public static class ApplicationGatewayTopologyExtensions
         this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, string ca) =>
         GatewaySimulatorHosting.Mount(resource, ca, $"/gateway/{Identifier(name)}-backend-ca.pem",
             Prefix + $"BackendSettings__{name}__TrustedCa");
+
+    /// <summary>Explicit local-test extension: presents a certificate to a named HTTPS backend, unlike Azure Application Gateway.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithSimulatorBackendClientCertificate(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, string certificate, string privateKey)
+    {
+        name = Identifier(name);
+        var key = Prefix + $"BackendSettings__{name}__";
+        return GatewaySimulatorHosting.Mount(
+            GatewaySimulatorHosting.Mount(resource, certificate, $"/gateway/{name}-peer.pem", key + "SimulatorClientCertificate"),
+            privateKey, $"/gateway/{name}-peer.key", key + "SimulatorClientKey");
+    }
 
     /// <summary>Registers a priority-ordered listener rule with optional default pool/settings and rewrite set.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithRoutingRule(

@@ -59,13 +59,13 @@ public sealed class GatewayTls : IDisposable
     }
 
     /// <summary>Configures an outgoing TLS connection with optional explicit root and client certificate.</summary>
-    public Action<SocketsHttpHandler> CreateBackendConfiguration(GatewayOptions options)
+    public Action<SocketsHttpHandler> CreateBackendConfiguration(string? ca, string? clientCertificate, string? clientKey)
     {
-        var roots = string.IsNullOrWhiteSpace(options.BackendCa)
-            ? null : OwnRoots(options.BackendCa);
-        var client = string.IsNullOrWhiteSpace(options.BackendClientCertificate) &&
-                     string.IsNullOrWhiteSpace(options.BackendClientKey)
-            ? null : Own(LoadCertificate(options.BackendClientCertificate, options.BackendClientKey));
+        var roots = string.IsNullOrWhiteSpace(ca)
+            ? null : OwnRoots(ca);
+        var client = string.IsNullOrWhiteSpace(clientCertificate) &&
+                     string.IsNullOrWhiteSpace(clientKey)
+            ? null : Own(LoadCertificate(clientCertificate, clientKey));
 
         return handler =>
         {

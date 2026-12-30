@@ -38,6 +38,11 @@ using Aspire.Hosting.ApiManagementSimulator;
 
 var builder = DistributedApplication.CreateBuilder(args);
 var apim = builder.AddApiManagementSimulator("apim").WithBackend("https://backend:8443");
-builder.AddApplicationGatewaySimulator("appgw").WithBackend(apim.GetEndpoint("https"));
+builder.AddApplicationGatewaySimulator("appgw")
+    .WithListener("secure", "synthetic.pem", "synthetic.key", authentication: "Strict")
+    .WithListenerTrust("secure", "synthetic-ca.pem")
+    .WithBackendDestination("apim", "primary", apim.GetEndpoint("https"))
+    .WithBackendSettings("https", hostSelection: "BackendAddress")
+    .WithRoutingRule("apim", "secure", 100, "apim", "https");
 EOF
 dotnet build "$work/consumer/Consumer.csproj" --nologo

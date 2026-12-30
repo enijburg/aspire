@@ -83,6 +83,17 @@ public sealed class GatewayChainTests
             _host = await testBuilder.BuildAsync(context.CancellationToken);
             await _host.StartAsync(context.CancellationToken);
             context.WriteLine(_host.FlushStartupLog());
+            // The named topology excludes members until their first successful active probe.
+            // A JWT challenge proves the authenticated ingress-to-APIM route is ready.
+            using var readiness = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
+            readiness.CancelAfter(TimeSpan.FromSeconds(30));
+            while (true)
+            {
+                using var response = await SendAsync("alpha", includeToken: false, cancellationToken: readiness.Token);
+                if (response.StatusCode == HttpStatusCode.Unauthorized) break;
+                Assert.AreEqual(HttpStatusCode.BadGateway, response.StatusCode);
+                await Task.Delay(TimeSpan.FromMilliseconds(200), readiness.Token);
+            }
         }
         catch
         {
@@ -268,13 +279,13 @@ public sealed class GatewayChainTests
     }
 
     [TracedTestMethod]
-    public Task MissingClientCertificate_IsRejectedAtTls() => AssertTlsRejectedAsync("anonymous");
+    public Task MissingClientCertificate_IsRejectedBeforeForwarding() => AssertIngressCertificateRejectedAsync("anonymous");
 
     [TracedTestMethod]
-    public Task UntrustedCertificate_IsRejectedAtTls() => AssertTlsRejectedAsync("untrusted");
+    public Task UntrustedCertificate_IsRejectedBeforeForwarding() => AssertIngressCertificateRejectedAsync("untrusted");
 
     [TracedTestMethod]
-    public Task ExpiredCertificate_IsRejectedAtTls() => AssertTlsRejectedAsync("expired");
+    public Task ExpiredCertificate_IsRejectedBeforeForwarding() => AssertIngressCertificateRejectedAsync("expired");
 
     [TracedTestMethod]
     public Task DirectApimCall_WithOtherPeerCertificate_IsRejectedAtTls() => AssertTlsRejectedAsync("apim-direct");
@@ -656,7 +667,8 @@ public sealed class GatewayChainTests
     }
 
     private static async Task<HttpResponseMessage> SendAsync(string clientName,
-        bool spoof = false, bool includePolicyHeader = true, string? token = null, bool includeToken = true, string path = "/api/test?ignored=true")
+        bool spoof = false, bool includePolicyHeader = true, string? token = null, bool includeToken = true, string path = "/api/test?ignored=true",
+        CancellationToken cancellationToken = default)
     {
         using var client = _host!.CreateClient(clientName);
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
@@ -674,7 +686,7 @@ public sealed class GatewayChainTests
             request.Headers.Add("X-Policy-Applied", "untrusted");
             request.Headers.Add("X-Backend-Key", new[] { "synthetic-beta", "synthetic-denied" });
         }
-        return await client.SendAsync(request);
+        return await client.SendAsync(request, cancellationToken);
     }
 
     private static string CreateToken(string audience = "gateway-simulation-api")
@@ -699,6 +711,19 @@ public sealed class GatewayChainTests
         using var response = await SendAsync(name);
         TestActivityScope.ReportStatusCode(response.StatusCode);
         Assert.AreEqual(expected, response.StatusCode);
+    }
+
+    private static async Task AssertIngressCertificateRejectedAsync(string name)
+    {
+        try
+        {
+            using var response = await SendAsync(name, spoof: true);
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+        catch (HttpRequestException)
+        {
+            // Some TLS implementations reject absent/invalid certificates during negotiation.
+        }
     }
 
     private static async Task AssertTlsRejectedAsync(string name)

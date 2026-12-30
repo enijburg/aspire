@@ -93,22 +93,26 @@ var apim = builder.AddApiManagementSimulator("apim", dockerBuildContext: root)
     .WaitFor(fixtures);
 
 var appgw = builder.AddApplicationGatewaySimulator("appgw", dockerBuildContext: root)
-    .WithBackend(apim.GetEndpoint("https"))
-    .WithServerCertificate(Cert("appgw"), Key("appgw"))
-    .WithMutualTls()
-    .WithTrustedClientCa(Cert("client-ca"))
+    .WithListener("ingress", Cert("appgw"), Key("appgw"), authentication: "Strict")
+    .WithListenerTrust("ingress", Cert("client-ca"))
     .WithSyntheticKeyHeader()
-    .WithBackendTrust(Cert("server-ca"))
-    .WithBackendClientCertificate(Cert("appgw-peer"), Key("appgw-peer"))
+    .WithBackendDestination("apim", "primary", apim.GetEndpoint("https"))
+    .WithBackendSettings("apim", hostSelection: "BackendAddress", probe: "apim-ready")
+    .WithBackendSettingsTrust("apim", Cert("server-ca"))
+    .WithSimulatorBackendClientCertificate("apim", Cert("appgw-peer"), Key("appgw-peer"))
+    // The pinned APIM accepts the authenticated gateway's TLS connection but rejects a probe
+    // without the synthetic identity header. Treat that expected 403 as readiness.
+    .WithHealthProbe("apim-ready", "/api/test", host: "apim.dev.internal", intervalSeconds: 1,
+        timeoutSeconds: 5, unhealthyThreshold: 1, statusCodes: "403")
+    .WithRoutingRule("apim-rule", "ingress", 100, "apim", "apim")
     .WithExternalHttpsEndpoint()
     .WaitFor(apim);
 
-// Independent Azure-compatible topology. The existing pinned gateway chain remains unchanged.
+// Independent Azure-compatible topology without the optional simulator-only peer authentication.
 var gatewayA = AddGatewayFixture("synthetic-gateway-a", "synthetic-a");
 var gatewayB = AddGatewayFixture("synthetic-gateway-b", "synthetic-b");
 
 var gatewayV2 = builder.AddApplicationGatewaySimulator("appgw-v2", dockerBuildContext: root)
-    .WithAzureCompatibility()
     .WithListener("strict", Cert("appgw-v2"), Key("appgw-v2"), ["strict.synthetic.test"],
         authentication: "Strict", enableHttp2: true)
     .WithListenerTrust("strict", Cert("client-ca"), verifyIssuerDn: true)

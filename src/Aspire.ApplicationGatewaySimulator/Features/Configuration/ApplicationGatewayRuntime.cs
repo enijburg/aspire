@@ -13,11 +13,10 @@ internal static class ApplicationGatewayRuntime
 {
     internal static async Task RunAsync(WebApplicationBuilder builder)
     {
-        var legacy = builder.Configuration.GetSection("Gateway").Get<GatewayOptions>() ?? new();
-        var config = GatewayConfiguration.Load(builder.Configuration, legacy);
+        var config = GatewayConfiguration.Load(builder.Configuration);
         var rewrites = config.RewriteRuleFiles.ToDictionary(pair => pair.Key,
-            pair => RewriteRuleSet.Load(pair.Value, legacy.SyntheticKeyHeader), StringComparer.OrdinalIgnoreCase);
-        ConfigurationValidation.Validate(config, legacy, rewrites);
+            pair => RewriteRuleSet.Load(pair.Value, config.SyntheticKeyHeader), StringComparer.OrdinalIgnoreCase);
+        ConfigurationValidation.Validate(config, rewrites);
         var router = new GatewayRouter(config);
         using var listeners = new ListenerTls();
         listeners.Configure(builder, config, router);
@@ -30,12 +29,12 @@ internal static class ApplicationGatewayRuntime
         GatewayRuntime.UseHealthListener(app);
         var pools = app.Services.GetRequiredService<BackendPoolRegistry>();
         var forwarder = app.Services.GetRequiredService<IHttpForwarder>();
-        app.Run(context => ProcessAsync(context, router, listeners, pools, rewrites, legacy, forwarder));
+        app.Run(context => ProcessAsync(context, router, listeners, pools, rewrites, config.SyntheticKeyHeader, forwarder));
         await app.RunAsync();
     }
 
     private static async Task ProcessAsync(HttpContext context, GatewayRouter router, ListenerTls listeners,
-        BackendPoolRegistry pools, Dictionary<string, RewriteRuleSet> rewrites, GatewayOptions legacy,
+        BackendPoolRegistry pools, Dictionary<string, RewriteRuleSet> rewrites, string? syntheticKeyHeader,
         IHttpForwarder forwarder)
     {
         var state = listeners.GetConnection(context);
@@ -58,7 +57,7 @@ internal static class ApplicationGatewayRuntime
         AzureHeaders.Apply(context, original);
         foreach (var header in rewrites.Values.SelectMany(set => set.CertificateHeaders).Distinct(StringComparer.OrdinalIgnoreCase))
             context.Request.Headers.Remove(header);
-        if (legacy.SyntheticKeyHeader is { } identityHeader)
+        if (syntheticKeyHeader is { } identityHeader)
         {
             context.Request.Headers.Remove(identityHeader);
             var identity = certificate is null ? null : SyntheticKey.Read(certificate);

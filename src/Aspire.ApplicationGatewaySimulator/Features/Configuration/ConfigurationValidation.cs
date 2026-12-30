@@ -6,7 +6,7 @@ namespace Aspire.ApplicationGatewaySimulator.Features.Configuration;
 
 internal static class ConfigurationValidation
 {
-    internal static void Validate(GatewayConfiguration config, GatewayOptions legacy,
+    internal static void Validate(GatewayConfiguration config,
         IReadOnlyDictionary<string, RewriteRuleSet> rewrites)
     {
         Require(config.Listeners.Count > 0 && config.BackendPools.Count > 0 &&
@@ -23,11 +23,9 @@ internal static class ConfigurationValidation
                 "Only exact and leading wildcard DNS hosts are supported.");
             Require(listener.Authentication == ClientAuthentication.Strict
                 ? !string.IsNullOrWhiteSpace(listener.TrustedCa)
-                : listener.TrustedCa is null && listener.PinnedCertificate is null && !listener.VerifyIssuerDn,
+                : listener.TrustedCa is null && !listener.VerifyIssuerDn,
                 "Strict client authentication requires trust; other modes must not configure client trust.");
-            if (config.AzureCompatibility)
-                Require(listener.PinnedCertificate is null, "Exact client pinning is a simulator-only extension.");
-            if (legacy.SyntheticKeyHeader is not null)
+            if (config.SyntheticKeyHeader is not null)
                 Require(listener.Authentication == ClientAuthentication.Strict,
                     "Synthetic identity extraction requires strict authentication on every listener.");
         }
@@ -50,9 +48,7 @@ internal static class ConfigurationValidation
                 "HostName requires explicit Override host selection.");
             Require(settings.SniName is null || IsHost(settings.SniName), "Invalid SNI name.");
             Require(settings.PathOverride is null || ValidPath(settings.PathOverride), "Invalid backend path override.");
-            Require((settings.ClientCertificate is null) == (settings.ClientKey is null), "Backend client certificate and key must be paired.");
-            Require(!config.AzureCompatibility || settings.ClientCertificate is null,
-                "Backend mutual TLS is a simulator-only extension and is not supported in Azure compatibility mode.");
+            Require((settings.SimulatorClientCertificate is null) == (settings.SimulatorClientKey is null), "Simulator-only backend client certificate and key must be paired.");
             Require(settings.Probe is null || config.HealthProbes.ContainsKey(settings.Probe), "Unknown backend health probe.");
         }
         foreach (var probe in config.HealthProbes.Values)
@@ -91,7 +87,7 @@ internal static class ConfigurationValidation
             {
                 var uri = ParseDestination(address);
                 Require(uri.Scheme == "https" || settings.AllowHttp, "HTTP backend requires explicit opt-in.");
-                Require(uri.Scheme == "https" || (settings.TrustedCa is null && settings.ClientCertificate is null && settings.SniName is null),
+                Require(uri.Scheme == "https" || (settings.TrustedCa is null && settings.SimulatorClientCertificate is null && settings.SniName is null),
                     "TLS options require HTTPS destinations.");
                 if (settings.Probe is { } probeName)
                 {

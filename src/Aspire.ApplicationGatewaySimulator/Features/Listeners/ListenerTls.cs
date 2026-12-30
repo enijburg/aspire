@@ -25,10 +25,7 @@ internal sealed class ListenerTls : IDisposable
             var roots = listener.TrustedCa is null ? new X509Certificate2Collection() :
                 CertificateTrust.LoadRoots(listener.TrustedCa);
             _certificates.AddRange(roots.Cast<X509Certificate2>());
-            var pin = listener.PinnedCertificate is null ? null :
-                X509CertificateLoader.LoadCertificateFromFile(listener.PinnedCertificate);
-            if (pin is not null) _certificates.Add(pin);
-            _profiles.Add(name, new(listener, server, roots, pin));
+            _profiles.Add(name, new(listener, server, roots));
         }
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
@@ -63,7 +60,7 @@ internal sealed class ListenerTls : IDisposable
                                     {
                                         using var converted = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
                                         state.Verified = CertificateTrust.Validate(converted, chain, profile.Roots,
-                                            CertificateTrust.ClientAuthentication, profile.Pin) &&
+                                            CertificateTrust.ClientAuthentication) &&
                                             (!profile.Options.VerifyIssuerDn || VerifyIssuer(converted, profile.Roots));
                                     }
                                     // Azure strict-mode rejection is enforced before any data-plane processing,
@@ -93,7 +90,7 @@ internal sealed class ListenerTls : IDisposable
     }
 
     private sealed record Profile(ListenerOptions Options, X509Certificate2 Server,
-        X509Certificate2Collection Roots, X509Certificate2? Pin);
+        X509Certificate2Collection Roots);
 }
 
 internal sealed record ConnectionState(string Listener, ClientAuthentication Authentication)
