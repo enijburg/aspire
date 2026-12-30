@@ -217,7 +217,7 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
             {
                 await _app.ResourceNotifications.WaitForResourceHealthyAsync(resource.Name);
 
-                resolvedEndpoints[resource.Name] = ResolveEndpoint(_app, resource);
+                resolvedEndpoints[resource.EffectiveClientName] = ResolveEndpoint(_app, resource);
             }
         }
 
@@ -251,7 +251,8 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
                 });
         }
 
-        // Dev-cert bypass so HTTPS endpoints with self-signed certificates work.
+        // Preserve the established default for existing consumers. A named client's explicit
+        // handler is registered afterwards and replaces it for that client.
         hostBuilder.Services.ConfigureHttpClientDefaults(http =>
         {
             http.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
@@ -261,21 +262,30 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
             });
         });
 
-        // Named HTTP clients — service-discovery URIs in AppHost mode,
-        // direct endpoint URIs in standalone mode.
+        // Named clients retain legacy dev-cert behavior only when no explicit handler was supplied.
+        // Each identity uses a separate named client and connection pool.
         foreach (var resource in _options.Resources)
         {
+            Uri address;
             if (IsStandalone && resolvedEndpoints is not null
-                             && resolvedEndpoints.TryGetValue(resource.Name, out var directUri))
+                             && resolvedEndpoints.TryGetValue(resource.EffectiveClientName, out var directUri))
             {
-                hostBuilder.Services.AddHttpClient(resource.Name,
-                    client => client.BaseAddress = directUri);
+                address = directUri;
             }
             else
             {
-                var discoveryUri = new Uri($"{resource.SchemePreference}://{resource.Name}");
-                hostBuilder.Services.AddHttpClient(resource.Name,
-                    client => client.BaseAddress = discoveryUri);
+                var discoveryHost = resource.HandlerFactory is not null &&
+                    resource.EndpointName is { } endpoint &&
+                    endpoint is not ("http" or "https")
+                    ? $"_{endpoint}.{resource.Name}" : resource.Name;
+                address = new Uri($"{resource.SchemePreference}://{discoveryHost}");
+            }
+
+            var client = hostBuilder.Services.AddHttpClient(resource.EffectiveClientName,
+                http => http.BaseAddress = address);
+            if (resource.HandlerFactory is { } handlerFactory)
+            {
+                client.ConfigurePrimaryHttpMessageHandler(handlerFactory);
             }
         }
 
@@ -286,6 +296,11 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
 
     private static Uri ResolveEndpoint(DistributedApplication app, ResourceEndpoint resource)
     {
+        if (resource.HandlerFactory is not null && resource.EndpointName is { } explicitEndpoint)
+        {
+            return app.GetEndpoint(resource.Name, explicitEndpoint);
+        }
+
         // Aspire implements HTTPS-first endpoint selection with HTTP fallback.
         if (resource.EndpointName is null &&
             resource.SchemePreference.StartsWith("https", StringComparison.OrdinalIgnoreCase))

@@ -1,0 +1,69 @@
+# GatewaySimulation
+
+A standalone Aspire 17 / .NET 10 playground for the two gateway simulators.
+
+```mermaid
+flowchart LR
+    Client["MSTest client"] -->|mTLS| AG["Application Gateway simulator"]
+    AG -->|mTLS and synthetic key| APIM["API Management simulator"]
+    APIM -->|mTLS and validated key| API["Backend API"]
+```
+
+The AppHost builds three Linux containers locally and uses a unique, short-lived
+test PKI for each execution. There are separate trust roots for servers,
+external clients and service peers. Internal listeners pin the expected peer
+certificate, preventing callers from bypassing the proxy chain even if they can
+reach mapped ports. The development containers run as root to read owner-only test key files on bind mounts.
+Private keys are generated in a temporary directory, mounted
+read-only and removed after normal teardown. An interrupted or forcibly killed run
+may leave its temporary directory; remove it if needed. No keys are committed.
+
+## Run
+
+Install the .NET 10 SDK, matching Aspire 17.0.2 CLI and a Linux container runtime
+(Docker Desktop or Docker Engine under WSL/Linux).
+
+From the repository root:
+
+```powershell
+dotnet dev-certs https
+dotnet restore Aspire.slnx
+dotnet build Aspire.slnx --no-restore
+dotnet test --project playground/GatewaySimulation/GatewaySimulation.Tests/GatewaySimulation.Tests.csproj --no-build
+```
+
+The same integration tests can be run in the dashboard:
+
+```powershell
+Set-Location playground/GatewaySimulation/GatewaySimulation.AppHost
+aspire run
+```
+
+Wait until the three gateway resources are healthy, then explicitly start
+the tests resource. Tests use independently configured named clients, with
+custom CA validation and no server certificate bypass. All test identities
+are artificial strings; no external credentials or Azure resources are needed.
+
+## Expected coverage
+
+- Valid synthetic identities reach the backend unchanged.
+- Distinct client certificates keep identities separate across connection pools.
+- Injected duplicate identity and policy headers are overwritten.
+- Missing, malformed, duplicate and unauthorized synthetic keys are denied.
+- Missing, expired and untrusted client certificates are rejected.
+- Direct API-management/backend requests with the wrong service peer are denied.
+- HTTP health ports cannot forward requests.
+- Inbound policy checks, static header rewriting, request path rewriting and rejection.
+- Policy parser rejects unsupported or unsafe configurations.
+- Custom chain validation requires appropriate EKU and enforces certificate hostname.
+
+An exact HTTP status is asserted when authentication succeeded and an HTTP
+response is available. TLS handshake rejection is asserted separately as a
+transport failure; this need not match Azure's exact failure response.
+
+## Scope
+
+Local data-plane behavior only: no Azure control-plane provisioning, WAF,
+full policy language, revocation service or production network simulation.
+The feature intentionally does not use App Model v2.
+

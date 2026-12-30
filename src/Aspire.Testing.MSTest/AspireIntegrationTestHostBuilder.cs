@@ -41,6 +41,40 @@ public sealed class AspireIntegrationTestHostBuilder
     }
 
     /// <summary>
+    /// Registers an independent named HTTP client for a resource with explicit TLS configuration.
+    /// The exact endpoint is required in standalone mode; there is no HTTPS-to-HTTP fallback.
+    /// </summary>
+    /// <param name="clientName">Unique name used with CreateClient.</param>
+    /// <param name="resourceName">Aspire resource name.</param>
+    /// <param name="handlerFactory">Factory for the primary HTTP message handler.</param>
+    /// <param name="schemePreference">Service discovery scheme, normally HTTPS.</param>
+    /// <param name="endpointName">Exact Aspire endpoint name.</param>
+    /// <returns>This builder for chaining.</returns>
+    public AspireIntegrationTestHostBuilder WithResourceClient(
+        string clientName,
+        string resourceName,
+        Func<HttpMessageHandler> handlerFactory,
+        string schemePreference = "https",
+        string endpointName = "https")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(schemePreference);
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpointName);
+        ArgumentNullException.ThrowIfNull(handlerFactory);
+        if (_resources.Any(resource => string.Equals(resource.EffectiveClientName, clientName, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new ArgumentException("The HTTP client name is already registered.", nameof(clientName));
+        }
+        _resources.Add(new ResourceEndpoint(resourceName, schemePreference, endpointName)
+        {
+            ClientName = clientName,
+            HandlerFactory = handlerFactory
+        });
+        return this;
+    }
+
+    /// <summary>
     /// Adds an activity source name to register with OpenTelemetry tracing so that
     /// test spans appear in the Aspire dashboard.
     /// </summary>
@@ -124,7 +158,15 @@ public sealed class AspireIntegrationTestHostBuilder
         };
 
         var host = new AspireIntegrationTestHost(options);
-        await host.BuildInternalAsync();
-        return host;
+        try
+        {
+            await host.BuildInternalAsync();
+            return host;
+        }
+        catch
+        {
+            await host.DisposeAsync();
+            throw;
+        }
     }
 }

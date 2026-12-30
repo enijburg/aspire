@@ -119,11 +119,20 @@ public async Task GetWeatherForecast_WithoutToken_ReturnsUnauthorized()
 
 The attribute compares the reported status code against the expected one and sets `test.passed`, `test.actual_status_code`, and the `ActivityStatus` accordingly. If no status code is reported, the outcome is derived from the MSTest `UnitTestOutcome`.
 
+## Explicit TLS clients
+
+Use `WithResourceClient(clientName, resourceName, handlerFactory, schemePreference, endpointName)`
+for tests that need real server authentication, client certificates, or separate
+connection pools for distinct certificate identities. Unlike legacy `WithResource`
+registrations, these clients do not use the development certificate bypass. An exact
+endpoint is resolved in standalone mode; HTTPS is not silently downgraded to HTTP.
+
 ## Builder API Reference
 
 | Method | Description |
 |---|---|
 | `WithResource(name, schemePreference?, endpointName?)` | Registers a named `HttpClient` for the resource. In standalone mode, also waits for the resource to become healthy and resolves its endpoint. |
+| `WithResourceClient(clientName, resourceName, handlerFactory, schemePreference?, endpointName?)` | Registers a distinct named client with an explicit primary handler and exact endpoint. |
 | `WithActivitySource(name)` | Registers an OpenTelemetry activity source so test spans appear in the Aspire dashboard. |
 | `WithStandaloneBuilder(factory)` | Provides the async factory that creates the `IDistributedApplicationTestingBuilder` for standalone mode. |
 | `ConfigureStandaloneBuilder(configure)` | Further configures the testing builder in standalone mode (e.g. reading configuration after the AppHost code runs). |
@@ -146,3 +155,4 @@ The attribute compares the reported status code against the expected one and set
 - [Microsoft.Extensions.Hosting](https://www.nuget.org/packages/Microsoft.Extensions.Hosting) — `IHost`, `IHostApplicationBuilder`
 - [MSTest.TestFramework](https://www.nuget.org/packages/MSTest.TestFramework) — `TestMethodAttribute` and test framework types, without test runner or adapter dependencies
 - [OpenTelemetry.Extensions.Hosting](https://www.nuget.org/packages/OpenTelemetry.Extensions.Hosting) — Activity source and tracing registration
+

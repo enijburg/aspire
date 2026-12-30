@@ -1,0 +1,15 @@
+<policies>
+  <inbound>
+    <base />
+    <check-header name="X-Test-Mode" failed-check-httpcode="400" failed-check-error-message="Test mode required">
+      <value>allowed</value>
+    </check-header>
+    <set-header name="X-Policy-Applied" exists-action="override">
+      <value>simulated</value>
+    </set-header>
+    <rewrite-uri template="/identity" copy-unmatched-params="false" />
+  </inbound>
+  <backend><base /></backend>
+  <outbound><base /></outbound>
+  <on-error><base /></on-error>
+</policies>
