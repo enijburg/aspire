@@ -1,3 +1,4 @@
+using System.Text;
 using Aspire.ApiManagementSimulator;
 using Aspire.GatewaySimulators;
 using Microsoft.AspNetCore.Http;
@@ -190,6 +191,66 @@ public sealed class PolicyCompositionTests
             await http.Response.WriteAsync("synthetic");
         }, supportsResponseHook: true);
         Assert.AreEqual("synthetic", http.Response.Headers["X-Body"].ToString());
+    }
+
+    [TestMethod]
+    public async Task ExplicitBufferResponse_HeaderOnlyOutbound_BuffersAtLimit()
+    {
+        using var fixture = new Fixture();
+        var policy = fixture.Policy("""
+            <policies><backend><forward-request buffer-response="true"/></backend>
+              <outbound><set-header name="X-Stage"><value>outbound</value></set-header></outbound>
+              <on-error><set-header name="X-Error"><value>error</value></set-header></on-error></policies>
+            """);
+        var http = Context();
+        using var output = new MemoryStream();
+        http.Response.Body = output;
+        var buffered = false;
+        var outputLengthDuringForward = -1L;
+        var outboundDuringForward = false;
+        await policy.ExecuteAsync(http, async () =>
+        {
+            buffered = !ReferenceEquals(output, http.Response.Body);
+            await PolicyContext.Get(http).OnBackendHeaders!();
+            await http.Response.Body.WriteAsync(new byte[1024 * 1024]);
+            outputLengthDuringForward = output.Length;
+            outboundDuringForward = http.Response.Headers.ContainsKey("X-Stage");
+        }, supportsResponseHook: true);
+        Assert.IsTrue(buffered);
+        Assert.AreEqual(0L, outputLengthDuringForward);
+        Assert.IsFalse(outboundDuringForward);
+        Assert.AreEqual(1024 * 1024L, output.Length);
+        Assert.AreEqual(200, http.Response.StatusCode);
+        Assert.AreEqual("outbound", http.Response.Headers["X-Stage"].ToString());
+        Assert.IsFalse(http.Response.Headers.ContainsKey("X-Error"));
+    }
+
+    [TestMethod]
+    public async Task ExplicitBufferResponse_OversizedResponse_RunsOnErrorOnce()
+    {
+        using var fixture = new Fixture();
+        var policy = fixture.Policy("""
+            <policies><backend><forward-request buffer-response="true"/></backend>
+              <outbound><set-header name="X-Stage"><value>outbound</value></set-header></outbound>
+              <on-error><set-header name="X-Error" exists-action="append"><value>@(context.LastError.Reason)</value></set-header>
+                <set-body>Synthetic error</set-body></on-error></policies>
+            """);
+        var http = Context();
+        using var output = new MemoryStream();
+        http.Response.Body = output;
+        var buffered = false;
+        await policy.ExecuteAsync(http, async () =>
+        {
+            buffered = !ReferenceEquals(output, http.Response.Body);
+            await PolicyContext.Get(http).OnBackendHeaders!();
+            await http.Response.Body.WriteAsync(new byte[1024 * 1024]);
+            await http.Response.Body.WriteAsync(new byte[1]);
+        }, supportsResponseHook: true);
+        Assert.IsTrue(buffered);
+        Assert.AreEqual(502, http.Response.StatusCode);
+        Assert.IsFalse(http.Response.Headers.ContainsKey("X-Stage"));
+        CollectionAssert.AreEqual(new[] { "BodyLimitExceeded" }, http.Response.Headers["X-Error"].ToArray());
+        Assert.AreEqual("Synthetic error", Encoding.UTF8.GetString(output.ToArray()));
     }
 
     private static DefaultHttpContext Context()
