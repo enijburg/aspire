@@ -76,14 +76,20 @@ internal sealed class InboundPolicy(PolicyDocument document)
                                 if (buffer is not null) return true;
                                 context.Section = "outbound";
                                 headerOutcome = await scope["outbound"].ApplyAsync(http);
-                                return headerOutcome.Value.Flow == PolicyFlow.Continue;
+                                if (headerOutcome.Value.Flow != PolicyFlow.Continue) return false;
+                                if (http.Response.StatusCode == 204)
+                                {
+                                    http.Response.ContentLength = null;
+                                    return false;
+                                }
+                                if (http.Response.StatusCode == 304) return false;
+                                return true;
                             };
                         }
 
                         await forward();
                         if (http.Features.Get<IForwarderErrorFeature>() is { } forwardError)
-                            result = PolicyOutcome.Reject(context, 502, "forward-request", forwardError.Error.ToString(),
-                                "Backend forwarding failed.");
+                            result = ForwardFailure(context, 502, forwardError.Error.ToString(), "Backend forwarding failed.");
                         else if (headerOutcome is { } outcome)
                             result = outcome;
                         else if (context.ForwardOptions?.FailOnErrorStatus == true && http.Response.StatusCode >= 400)
@@ -144,16 +150,20 @@ internal sealed class InboundPolicy(PolicyDocument document)
         }
     }
 
-    private static PolicyOutcome BackendStatusFailure(PolicyContext context)
+    private static PolicyOutcome BackendStatusFailure(PolicyContext context) =>
+        ForwardFailure(context, context.Http.Response.StatusCode, "BackendErrorStatus", "Backend returned an error status.");
+
+    private static PolicyOutcome ForwardFailure(PolicyContext context, int status, string reason, string message)
     {
         var previous = context.Location;
+        var previousSection = context.Section;
+        context.Section = "backend";
         context.Location = context.ForwardLocation ?? previous;
         try
         {
-            return PolicyOutcome.Reject(context, context.Http.Response.StatusCode, "forward-request",
-                "BackendErrorStatus", "Backend returned an error status.");
+            return PolicyOutcome.Reject(context, status, "forward-request", reason, message);
         }
-        finally { context.Location = previous; }
+        finally { context.Location = previous; context.Section = previousSection; }
     }
 
     private static async Task<bool> HandleErrorAsync(PolicyContext context, IReadOnlyDictionary<string, PolicyPipeline> scope,

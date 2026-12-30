@@ -20,18 +20,20 @@ public sealed class PolicyCompositionTests
             PolicyBackends = new() { ["synthetic-backend"] = "https://synthetic.invalid" },
             PolicyApis = new() { ["synthetic-api"] = new() { PathPrefix = "/api", ProductId = "synthetic-product",
                 BackendId = "synthetic-backend", PolicyFile = fixture.Write("api.xml",
-                """<policies><inbound><base/><set-header name="X-Scope" exists-action="append"><value>@(context.Api.Id)</value></set-header></inbound></policies>""") } },
+                """<policies><inbound><base/><set-header name="X-Scope" exists-action="append"><value>api</value></set-header><set-header name="X-Api"><value>@(context.Api.Id)</value></set-header></inbound></policies>""") } },
             PolicyOperations = new() { ["synthetic-operation"] = new() { Method = "GET", Path = "/api/test",
                 ApiId = "synthetic-api", PolicyFile = fixture.Write("operation.xml",
-                """<policies><inbound><base/><set-header name="X-Scope" exists-action="append"><value>@(context.Operation.Id)</value></set-header></inbound></policies>""") } }
+                """<policies><inbound><base/><set-header name="X-Scope" exists-action="append"><value>operation</value></set-header><set-header name="X-Operation"><value>@(context.Operation.Id)</value></set-header></inbound></policies>""") } }
         };
         var policy = fixture.Policy("""
             <policies><inbound><set-header name="X-Scope"><value>global</value></set-header></inbound></policies>
             """, options);
         var http = Context();
         Assert.IsTrue(await policy.ApplyAsync(http));
-        CollectionAssert.AreEqual(new[] { "global", "fragment", "synthetic-api", "synthetic-operation" },
+        CollectionAssert.AreEqual(new[] { "global", "fragment", "api", "operation" },
             http.Request.Headers["X-Scope"].ToArray());
+        Assert.AreEqual("synthetic-api", http.Request.Headers["X-Api"].ToString());
+        Assert.AreEqual("synthetic-operation", http.Request.Headers["X-Operation"].ToString());
         var context = PolicyContext.Get(http);
         Assert.AreEqual("synthetic-backend", context.BackendId);
         Assert.AreEqual("synthetic-product", context.ProductId);
@@ -132,6 +134,43 @@ public sealed class PolicyCompositionTests
             await http.Response.Body.WriteAsync(new byte[1024 * 1024 + 64]);
         }, supportsResponseHook: true);
         Assert.AreEqual(1024 * 1024 + 64L, output.Length);
+    }
+
+    [TestMethod]
+    public async Task StatusOnlyOutbound_StreamRemainsUnbuffered()
+    {
+        using var fixture = new Fixture();
+        var policy = fixture.Policy("""
+            <policies><outbound><set-status code="201"/></outbound></policies>
+            """);
+        var http = Context();
+        using var output = new MemoryStream();
+        http.Response.Body = output;
+        await policy.ExecuteAsync(http, async () =>
+        {
+            Assert.AreSame(output, http.Response.Body);
+            Assert.IsTrue(await PolicyContext.Get(http).OnBackendHeaders!());
+            Assert.AreEqual(201, http.Response.StatusCode);
+            await http.Response.Body.WriteAsync(new byte[1024 * 1024 + 64]);
+        }, supportsResponseHook: true);
+        Assert.AreEqual(1024 * 1024 + 64L, output.Length);
+    }
+
+    [TestMethod]
+    public async Task StatusOnlyOutbound_NoContentSuppressesBackendBody()
+    {
+        using var fixture = new Fixture();
+        var policy = fixture.Policy("""
+            <policies><outbound><set-status code="204"/></outbound></policies>
+            """);
+        var http = Context();
+        await policy.ExecuteAsync(http, async () =>
+        {
+            http.Response.ContentLength = 100;
+            Assert.IsFalse(await PolicyContext.Get(http).OnBackendHeaders!());
+        }, supportsResponseHook: true);
+        Assert.AreEqual(204, http.Response.StatusCode);
+        Assert.IsNull(http.Response.ContentLength);
     }
 
     [TestMethod]

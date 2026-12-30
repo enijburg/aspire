@@ -268,7 +268,7 @@ internal sealed class PolicyDocument
                     Add("set-body", SetBodyPolicy.Compile(parsedElement, _expressions, response), responseBuffer: response);
                     break;
                 case "set-status" when response:
-                    Add("set-status", SetStatusPolicy.Compile(parsedElement), responseBuffer: true);
+                    Add("set-status", SetStatusPolicy.Compile(parsedElement));
                     break;
                 case "send-request":
                     Add("send-request", SendRequestPolicy.Compile(parsedElement, _expressions, protectedHeader,

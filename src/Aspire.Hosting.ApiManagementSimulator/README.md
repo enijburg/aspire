@@ -273,7 +273,7 @@ is lazy: only a reached body-dependent expression, copy-mode request or content
 validation reads the body. Earlier rejections and unselected branches do not
 read it. Possible post-forward body access uses a bounded capture stream;
 an overflow is reported only if the captured body is actually requested.
-Header-only outbound policies run before YARP streams the backend body. Body-dependent or response-mutating outbound policies and explicitly buffered forwards use the bounded response buffer. Error handling buffers only rejected responses; a transport failure after response start aborts the connection. Body capture and
+Header/status-only outbound policies run before YARP streams the backend body, suppressing the body for 204 or 304. Body-dependent or body-mutating outbound policies and explicitly buffered forwards use the bounded response buffer. Error handling buffers only rejected responses; a transport failure after response start aborts the connection. Body capture and
 secondary response bodies are limited to 1 MiB. Streaming responses, upgrades,
 trailers, compressed-body decoding and arbitrary JSON/JObject methods are not
 a supported conformance surface. Inbound-only policies without body access
