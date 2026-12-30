@@ -5,7 +5,7 @@ namespace Aspire.ApiManagementSimulator;
 
 internal static class RewriteUriPolicy
 {
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element)
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element)
     {
         Attributes(element, "template", "copy-unmatched-params");
         Empty(element);
@@ -23,7 +23,7 @@ internal static class RewriteUriPolicy
             {
                 context.Request.QueryString = QueryString.Empty;
             }
-            return Task.FromResult(true);
+            return Task.FromResult(PolicyOutcome.Continue);
         };
     }
 }

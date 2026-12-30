@@ -44,6 +44,9 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
     <!-- Gateway simulators -->
+    <!-- Retain the pre-maintenance-fee MIT release of the JSON Schema validator. -->
+    <PackageVersion Include="JsonSchema.Net" Version="[8.0.5]" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
     <!-- Testing -->

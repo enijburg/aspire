@@ -19,13 +19,14 @@ dotnet test --solution Aspire.slnx --no-build
 
 Two independent, development-only hosting integrations provide a local YARP-based gateway
 data plane, including optional mutual TLS, certificate-derived synthetic test identities,
-and a deliberately limited API policy subset:
+and a deliberately limited API policy subset with conditional execution,
+secondary requests, and response/error stages:
 
 - [Aspire.Hosting.ApplicationGatewaySimulator](src/Aspire.Hosting.ApplicationGatewaySimulator/README.md)
 - [Aspire.Hosting.ApiManagementSimulator](src/Aspire.Hosting.ApiManagementSimulator/README.md)
 - [GatewaySimulation playground](playground/GatewaySimulation/README.md)
 
-The playground builds the three container images from source, creates fresh test
+The playground builds the container images from source, creates fresh test
 certificates and runs the same MSTest tests inside or outside Aspire. Docker is
 required for the gateway playground and its integration tests. No Azure resource or
 production credential is required. These are behavioral test simulators, not Azure

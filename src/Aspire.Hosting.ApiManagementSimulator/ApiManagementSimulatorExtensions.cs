@@ -110,7 +110,105 @@ public static class ApiManagementSimulatorExtensions
         this IResourceBuilder<ApiManagementSimulatorResource> resource, string path) =>
         GatewaySimulatorHosting.Mount(resource, path, "/certificates/jwt-signing.key", "JwtSigningKeyFile");
 
-    /// <summary>Loads a supported inbound API policy XML file.</summary>
+    /// <summary>Defines a nonsecret named value.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithNamedValue(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string name, string value) =>
+        resource.WithEnvironment("Gateway__NamedValues__" + ConfigurationName(name), value);
+
+    /// <summary>Mounts a private named-value file; only its path enters resource configuration.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithSecretNamedValueFile(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string name, string path) =>
+        GatewaySimulatorHosting.Mount(resource, path, "/certificates/named-" + ConfigurationName(name),
+            "NamedValueFiles__" + name);
+
+    /// <summary>Registers a local JSON schema from a read-only mount for validate-content.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicySchema(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string schemaId, string path) =>
+        GatewaySimulatorHosting.Mount(resource, path, "/certificates/schema-" + ConfigurationName(schemaId) + ".json",
+            "PolicySchemaFiles__" + schemaId);
+
+    /// <summary>Selects a registered default JSON schema for content rules without schema-id.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithDefaultPolicySchema(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string schemaId) =>
+        resource.WithEnvironment("Gateway__DefaultPolicySchema", ConfigurationName(schemaId));
+
+    /// <summary>Allows a secondary request destination and exposes it as a named value.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyEndpoint(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string name, EndpointReference endpoint) =>
+        resource.WithEnvironment("Gateway__PolicyEndpoints__" + ConfigurationName(name), endpoint)
+            .WithEnvironment("Gateway__NamedValues__" + name, endpoint);
+
+    /// <summary>Allows an explicit secondary request destination and exposes it as a named value.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyEndpoint(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string name, string address) =>
+        resource.WithEnvironment("Gateway__PolicyEndpoints__" + ConfigurationName(name), address)
+            .WithEnvironment("Gateway__NamedValues__" + name, address);
+
+    /// <summary>Explicitly opts in to plaintext secondary HTTP for local tests.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithInsecurePolicyHttp(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource) =>
+        resource.WithEnvironment("Gateway__AllowInsecurePolicyHttp", "true");
+
+    /// <summary>Configures custom CA validation for policy requests independently of the backend.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyRequestTrust(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string path) =>
+        GatewaySimulatorHosting.Mount(resource, path, "/certificates/policy-ca.pem", "PolicyRequestCa");
+
+    /// <summary>Configures a separate mutual TLS client credential for secondary policy requests.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyRequestClientCertificate(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string certificate, string key) =>
+        GatewaySimulatorHosting.Mount(
+            GatewaySimulatorHosting.Mount(resource, certificate, "/certificates/policy-client.pem", "PolicyRequestCertificate"),
+            key, "/certificates/policy-client.key", "PolicyRequestKey");
+
+    /// <summary>Configures synthetic API, operation, product and subscription metadata.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyMetadata(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string api, string operation,
+        string product, string subscription) =>
+        resource.WithEnvironment("Gateway__PolicyMetadata__Api", api)
+            .WithEnvironment("Gateway__PolicyMetadata__Operation", operation)
+            .WithEnvironment("Gateway__PolicyMetadata__Product", product)
+            .WithEnvironment("Gateway__PolicyMetadata__Subscription", subscription);
+
+    /// <summary>Enables local signed simulated managed identity tokens for explicitly allowed audiences.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithSimulatedManagedIdentity(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string signingKeyFile,
+        string issuer, string subject, params string[] audiences)
+    {
+        ArgumentNullException.ThrowIfNull(audiences);
+        if (audiences.Length == 0 || audiences.Any(value => string.IsNullOrWhiteSpace(value) || value.Contains(',')))
+            throw new ArgumentException("Supply allowed development audiences.", nameof(audiences));
+        return GatewaySimulatorHosting.Mount(resource, signingKeyFile, "/certificates/managed-identity.key",
+                "ManagedIdentitySigningKeyFile")
+            .WithEnvironment("Gateway__ManagedIdentityIssuer", issuer)
+            .WithEnvironment("Gateway__ManagedIdentitySubject", subject)
+            .WithEnvironment("Gateway__ManagedIdentityAudiences", string.Join(',', audiences));
+    }
+
+    private static string ConfigurationName(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (name.Length > 64 || name.Contains("__", StringComparison.Ordinal) ||
+            !name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            throw new ArgumentException("Invalid policy configuration name.", nameof(name));
+        return name;
+    }
+
+    /// <summary>Registers a method/path operation, optionally with a local policy XML file.
+    /// Once operations are registered, unmatched method/path combinations are rejected.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithOperationPolicy(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string operationId, string method,
+        string pathTemplate, string? policyFile = null)
+    {
+        var id = ConfigurationName(operationId);
+        var prefix = "PolicyOperations__" + id + "__";
+        resource.WithEnvironment("Gateway__" + prefix + "Method", method)
+            .WithEnvironment("Gateway__" + prefix + "Path", pathTemplate);
+        return policyFile is null ? resource :
+            GatewaySimulatorHosting.Mount(resource, policyFile, "/certificates/operation-" + id + ".xml", prefix + "PolicyFile");
+    }
+
+    /// <summary>Loads a supported API policy XML file.</summary>
     public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyFile(
         this IResourceBuilder<ApiManagementSimulatorResource> resource, string path) =>
         GatewaySimulatorHosting.Mount(resource, path, "/certificates/policies.xml", "PolicyFile");

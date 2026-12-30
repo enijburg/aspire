@@ -1,6 +1,7 @@
 <policies>
   <inbound>
     <base />
+    <set-variable name="loggingEnabled" value='@("{{SyntheticLoggingEnabled}}".Equals("true", StringComparison.OrdinalIgnoreCase))' />
     <check-header name="X-Test-Mode" failed-check-httpcode="400" failed-check-error-message="Test mode required">
       <value>allowed</value>
     </check-header>
@@ -22,9 +23,120 @@
     <set-header name="X-Policy-Applied" exists-action="override">
       <value>simulated</value>
     </set-header>
-    <rewrite-uri template="/identity" copy-unmatched-params="false" />
+    <set-variable name="scenario" value='@(context.Request.Headers.GetValueOrDefault("X-Test-Scenario", ""))' />
+    <choose>
+      <when condition='@((string)context.Variables["scenario"] == "validation")'>
+        <validate-content unspecified-content-type-action="prevent" max-size="1024" size-exceeded-action="prevent"
+                          errors-variable-name="syntheticValidation">
+          <content type="application/json" validate-as="json" schema-id="synthetic-content" action="prevent" />
+        </validate-content>
+        <rewrite-uri template="/synthetic/validate" copy-unmatched-params="false" />
+      </when>
+      <when condition='@((string)context.Variables["scenario"] == "exchange" || (string)context.Variables["scenario"] == "failure")'>
+        <set-variable name="requestPayload" value='@(context.Request.Body?.As&lt;string&gt;(preserveContent: true) ?? "")' />
+        <set-variable name="accessCode" value='@(context.Request.Headers.GetValueOrDefault("X-Synthetic-Subscription", ""))' />
+        <set-variable name="clientCode" value='@{
+          var value = "";
+          if (context.Request.Body != null) {
+            value = context.Request.Body.As&lt;JObject&gt;(preserveContent: true)["clientCode"]?.ToString();
+            if (string.IsNullOrEmpty(value)) {
+              value = context.Request.Body.As&lt;JObject&gt;(preserveContent: true)["alternateCode"]?.ToString();
+            }
+          }
+          if (string.IsNullOrEmpty(value)) {
+            value = context.Request.Url.Query.GetValueOrDefault("clientCode", "");
+          }
+          return value;
+        }' />
+        <choose>
+          <when condition='@(string.IsNullOrEmpty(context.Variables.GetValueOrDefault&lt;string&gt;("clientCode", "")))'>
+            <return-response>
+              <set-status code="400" reason="Bad Request" />
+              <set-body>Missing synthetic client code</set-body>
+            </return-response>
+          </when>
+        </choose>
+        <send-request mode="new" response-variable-name="exchangeResponse" timeout="5" ignore-error="true">
+          <set-url>{{SyntheticFixtureUrl}}/synthetic/token</set-url>
+          <set-method>POST</set-method>
+          <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+          <set-header name="X-Synthetic-Subscription" exists-action="override">
+            <value>@((string)context.Variables["accessCode"])</value>
+          </set-header>
+          <set-body>@(new JObject(
+            new JProperty("clientCode", (string)context.Variables["clientCode"]),
+            new JProperty("scenario", (string)context.Variables["scenario"])).ToString())</set-body>
+        </send-request>
+        <choose>
+          <when condition='@(context.Variables["exchangeResponse"] == null || ((IResponse)context.Variables["exchangeResponse"]).StatusCode != 200)'>
+            <return-response>
+              <set-status code="502" reason="Bad Gateway" />
+              <set-body>Synthetic token exchange rejected</set-body>
+            </return-response>
+          </when>
+        </choose>
+        <set-header name="Authorization" exists-action="override">
+          <value>@("Bearer " + ((IResponse)context.Variables["exchangeResponse"]).Body.As&lt;JObject&gt;(preserveContent: true)["token"]?.ToString())</value>
+        </set-header>
+        <set-header name="X-Synthetic-Subscription" exists-action="delete" />
+        <rewrite-uri template="/exchange" copy-unmatched-params="false" />
+      </when>
+      <otherwise>
+        <rewrite-uri template="/identity" copy-unmatched-params="false" />
+      </otherwise>
+    </choose>
   </inbound>
-  <backend><base /></backend>
-  <outbound><base /></outbound>
-  <on-error><base /></on-error>
+  <backend>
+    <base />
+    <set-header name="X-Synthetic-Backend-Stage" exists-action="override"><value>executed</value></set-header>
+  </backend>
+  <outbound>
+    <base />
+    <choose>
+      <when condition='@(context.Variables.GetValueOrDefault&lt;bool&gt;("loggingEnabled", false) &amp;&amp; (string)context.Variables["scenario"] == "exchange")'>
+        <send-one-way-request mode="new" timeout="5">
+          <set-url>@($"{{SyntheticFixtureUrl}}/synthetic/logs/{context.RequestId}")</set-url>
+          <set-method>PUT</set-method>
+          <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+          <set-body>@{
+            var responsePayload = context.Response.Body?.As&lt;string&gt;(preserveContent: true) ?? "";
+            var record = new JObject(
+              new JProperty("requestId", context.RequestId.ToString()),
+              new JProperty("apiId", context.Api?.Id ?? ""),
+              new JProperty("operationId", context.Operation?.Id ?? ""),
+              new JProperty("productId", context.Product?.Id ?? ""),
+              new JProperty("subscriptionId", context.Subscription?.Id ?? ""),
+              new JProperty("statusCode", context.Response.StatusCode),
+              new JProperty("elapsedMs", (int)context.Elapsed.TotalMilliseconds),
+              new JProperty("requestBody", (string)context.Variables["requestPayload"]),
+              new JProperty("responseBody", responsePayload));
+            return record.ToString(Newtonsoft.Json.Formatting.Indented);
+          }</set-body>
+          <authentication-managed-identity resource="urn:synthetic:collector" />
+        </send-one-way-request>
+      </when>
+    </choose>
+    <set-header name="X-Policy-Request-Id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header>
+    <set-header name="X-Content-Type-Options" exists-action="append"><value>nosniff</value></set-header>
+  </outbound>
+  <on-error>
+    <base />
+    <set-header name="X-Policy-Request-Id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header>
+    <choose>
+      <when condition='@(context.Variables.GetValueOrDefault&lt;bool&gt;("loggingEnabled", false))'>
+        <send-one-way-request mode="new" timeout="5">
+          <set-url>@($"{{SyntheticFixtureUrl}}/synthetic/logs/{context.RequestId}")</set-url>
+          <set-method>PUT</set-method>
+          <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+          <set-body>@(new JObject(
+            new JProperty("requestId", context.RequestId.ToString()),
+            new JProperty("section", context.LastError.Section),
+            new JProperty("reason", context.LastError.Reason),
+            new JProperty("statusCode", context.Response.StatusCode)).ToString())</set-body>
+          <authentication-managed-identity resource="urn:synthetic:collector" />
+        </send-one-way-request>
+      </when>
+    </choose>
+    <set-body>Synthetic policy failure</set-body>
+  </on-error>
 </policies>
