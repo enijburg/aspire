@@ -55,7 +55,7 @@ var appgw = builder.AddApplicationGatewaySimulator("appgw", dockerBuildContext: 
 builder.AddDotnetProject("tests", "../GatewaySimulation.Tests/GatewaySimulation.Tests.csproj")
     .WithReference(appgw)
     .WithReference(apim)
-    .WithReference(backend)
+    .WithReference(backend.GetEndpoint("https"))
     .WithEnvironment("GatewaySimulation__CertificateDirectory", certificates)
     .WaitFor(appgw)
     .WithArgs("--settings", "test.runsettings")
