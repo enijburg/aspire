@@ -10,6 +10,7 @@
     <PackageReference Include="Aspire.Hosting.Dotnet" />
     <ProjectReference Include="../../../src/Aspire.Hosting.ApplicationGatewaySimulator/Aspire.Hosting.ApplicationGatewaySimulator.csproj" IsAspireProjectResource="false" />
     <ProjectReference Include="../../../src/Aspire.Hosting.ApiManagementSimulator/Aspire.Hosting.ApiManagementSimulator.csproj" IsAspireProjectResource="false" />
+    <ProjectReference Include="../../../src/Aspire.Hosting.DevJwt/Aspire.Hosting.DevJwt.csproj" IsAspireProjectResource="false" />
     <ProjectReference Include="../../../src/Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" IsAspireProjectResource="false" />
   </ItemGroup>
 </Project>

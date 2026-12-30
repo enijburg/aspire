@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <LangVersion>preview</LangVersion>
+    <GatewaySimulatorVersion>0.1.0</GatewaySimulatorVersion>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <SharedDir>$(MSBuildThisFileDirectory)/src/Shared/</SharedDir>
     <ComponentsDir>$(MSBuildThisFileDirectory)/src/Components/</ComponentsDir>

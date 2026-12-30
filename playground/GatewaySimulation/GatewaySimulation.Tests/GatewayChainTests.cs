@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography.X509Certificates;
 using Aspire.GatewaySimulators;
 using Aspire.Hosting.Testing;
+using Aspire.Hosting.DevJwt;
 using Aspire.Testing.MSTest;
 using GatewaySimulation.AppHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +23,7 @@ public sealed class GatewayChainTests
     private static TestCertificates? _generatedCertificates;
     private static AspireIntegrationTestHost? _host;
     private static string? _jwtKeyPath;
+    private static string? _devJwtKeyPath;
     private static X509Certificate2Collection _roots = [];
     private static readonly Dictionary<string, X509Certificate2> Clients = new(StringComparer.Ordinal);
 
@@ -36,6 +38,7 @@ public sealed class GatewayChainTests
         }
 
         _jwtKeyPath = Path.Combine(certificateDirectory, "jwt-signing.key");
+        _devJwtKeyPath = Path.Combine(certificateDirectory, "dev-jwt-signing.key");
 
         string Cert(string name) => Path.Combine(certificateDirectory, name + ".pem");
         string Key(string name) => Path.Combine(certificateDirectory, name + ".key");
@@ -53,9 +56,9 @@ public sealed class GatewayChainTests
                 builder.Services.ConfigureHttpClientDefaults(client => client.AddServiceDiscovery());
                 builder.Services.AddOpenTelemetry().UseOtlpExporter();
             })
-            .WithStandaloneBuilder(() => DistributedApplicationTestingBuilder.CreateAsync<AppHostMarker>(
+            .WithStandaloneBuilder(ct => DistributedApplicationTestingBuilder.CreateAsync<AppHostMarker>(
                 ["--GatewaySimulation:CertificateDirectory=" + certificateDirectory],
-                context.CancellationToken));
+                ct));
 
         foreach (var identity in Clients.Keys)
         {
@@ -71,7 +74,7 @@ public sealed class GatewayChainTests
 
         try
         {
-            _host = await testBuilder.BuildAsync();
+            _host = await testBuilder.BuildAsync(context.CancellationToken);
             await _host.StartAsync(context.CancellationToken);
             context.WriteLine(_host.FlushStartupLog());
         }
@@ -212,6 +215,32 @@ public sealed class GatewayChainTests
         Assert.AreEqual(HttpStatusCode.OK, independent.StatusCode);
     }
 
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task SharedDevJwtFactoryToken_IsValidatedThroughBothGateways()
+    {
+        var token = JwtTokenFactory.CreateToken(File.ReadAllText(_devJwtKeyPath!),
+            "gateway-simulation-issuer", "gateway-simulation-api", Guid.NewGuid().ToString("N"),
+            TimeSpan.FromMinutes(5), scopes: ["access"]);
+        using var response = await SendAsync("alpha", token: token);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [TracedTestMethod(HttpStatusCode.TooManyRequests)]
+    public async Task UnmatchedRoute_DoesNotConsumeJwtQuota()
+    {
+        var token = CreateToken();
+        using var unmatched = await SendAsync("alpha", token: token, path: "/unmatched");
+        Assert.AreEqual(HttpStatusCode.NotFound, unmatched.StatusCode);
+        using var first = await SendAsync("alpha", token: token);
+        using var second = await SendAsync("alpha", token: token);
+        using var throttled = await SendAsync("alpha", token: token);
+        TestActivityScope.ReportStatusCode(throttled.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, second.StatusCode);
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, throttled.StatusCode);
+    }
+
     [TracedTestMethod(HttpStatusCode.Forbidden)]
     public Task UnknownSyntheticKey_IsRejected() => AssertStatusAsync("denied", HttpStatusCode.Forbidden);
 
@@ -273,10 +302,10 @@ public sealed class GatewayChainTests
     }
 
     private static async Task<HttpResponseMessage> SendAsync(string clientName,
-        bool spoof = false, bool includePolicyHeader = true, string? token = null, bool includeToken = true)
+        bool spoof = false, bool includePolicyHeader = true, string? token = null, bool includeToken = true, string path = "/api/test?ignored=true")
     {
         using var client = _host!.CreateClient(clientName);
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/test?ignored=true");
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
         if (includeToken)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token ?? CreateToken());

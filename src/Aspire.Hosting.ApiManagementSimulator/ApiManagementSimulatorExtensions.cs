@@ -34,6 +34,11 @@ public static class ApiManagementSimulatorExtensions
         this IResourceBuilder<ApiManagementSimulatorResource> resource, string address) =>
         GatewaySimulatorHosting.Backend(resource, address);
 
+    /// <summary>Explicitly opts in to a plaintext HTTP backend in local tests.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithInsecureHttpBackend(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource) =>
+        resource.WithEnvironment("Gateway__AllowInsecureHttpBackend", "true");
+
     /// <summary>Configures the HTTPS server certificate and private key as read-only file mounts.</summary>
     public static IResourceBuilder<ApiManagementSimulatorResource> WithServerCertificate(
         this IResourceBuilder<ApiManagementSimulatorResource> resource, string certificate, string privateKey) =>
@@ -99,6 +104,11 @@ public static class ApiManagementSimulatorExtensions
         }
         return resource.WithEnvironment("Gateway__AllowedSyntheticKeys", string.Join(',', keys));
     }
+
+    /// <summary>Mounts an owner-protected Base64 signing key file for the explicit dev-jwt-signing-key policy named value.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithJwtSigningKeyFile(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string path) =>
+        GatewaySimulatorHosting.Mount(resource, path, "/certificates/jwt-signing.key", "JwtSigningKeyFile");
 
     /// <summary>Loads a supported inbound API policy XML file.</summary>
     public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyFile(

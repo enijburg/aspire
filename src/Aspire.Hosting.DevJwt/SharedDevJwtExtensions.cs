@@ -33,19 +33,18 @@ public static partial class SharedDevJwtExtensions
 
         var resource = new DevJwtAuthorityResource(name, options);
 
-        var signingKey = builder.Configuration[options.SigningKeySecretName] ?? string.Empty;
         var existingToken = builder.Configuration[options.CurrentTokenSecretName];
 
         var environmentVariables = new List<EnvironmentVariableSnapshot>
         {
             new("Issuer", options.Issuer, IsFromSpec: true),
             new("Audience", options.Audience, IsFromSpec: true),
-            new("SigningKey", signingKey, IsFromSpec: true),
+            new("SigningKey", "Configured in user-secrets", IsFromSpec: true),
         };
 
         if (!string.IsNullOrWhiteSpace(existingToken))
         {
-            environmentVariables.Add(new EnvironmentVariableSnapshot("BearerToken", existingToken, IsFromSpec: true));
+            environmentVariables.Add(new EnvironmentVariableSnapshot("TokenStatus", "Available in user-secrets", IsFromSpec: true));
         }
 
         return builder
@@ -61,6 +60,44 @@ public static partial class SharedDevJwtExtensions
                 IconVariant = IconVariant.Filled,
             })
             .WithGenerateJwtCommand();
+    }
+
+    /// <summary>
+    /// Exports the development signing key to a new file in a caller-owned private directory.
+    /// The caller must delete the file after the AppHost stops. Never use for production keys.
+    /// </summary>
+    /// <param name="authority">The development JWT authority.</param>
+    /// <param name="privateDirectory">An existing directory accessible only to the local developer.</param>
+    /// <returns>The absolute path of the new key file.</returns>
+    public static string ExportSigningKeyFile(this IResourceBuilder<DevJwtAuthorityResource> authority,
+        string privateDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(authority);
+        ArgumentException.ThrowIfNullOrWhiteSpace(privateDirectory);
+        if (authority.ApplicationBuilder.ExecutionContext.IsPublishMode)
+            throw new InvalidOperationException("Development signing keys cannot be exported in publish mode.");
+
+        var key = authority.ApplicationBuilder.Configuration[authority.Resource.Options.SigningKeySecretName];
+        if (string.IsNullOrWhiteSpace(key))
+            throw new InvalidOperationException("The development signing key is not configured.");
+
+        var path = Path.Combine(Path.GetFullPath(privateDirectory), Guid.NewGuid().ToString("N") + ".key");
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        try
+        {
+            using var writer = new StreamWriter(new FileStream(path, options));
+            writer.Write(key);
+            return path;
+        }
+        catch
+        {
+            // The caller-owned private directory prevents untrusted file substitution.
+            if (File.Exists(path))
+                File.Delete(path);
+            throw;
+        }
     }
 
     /// <summary>
@@ -463,8 +500,8 @@ public static partial class SharedDevJwtExtensions
                 previous with
                 {
                     EnvironmentVariables = [
-                        .. previous.EnvironmentVariables.Where(e => e.Name != "BearerToken"),
-                        new("BearerToken", token, IsFromSpec: true),
+                        .. previous.EnvironmentVariables.Where(e => e.Name != "BearerToken" && e.Name != "TokenStatus"),
+                        new("TokenStatus", "Available in user-secrets", IsFromSpec: true),
                     ],
                 });
 

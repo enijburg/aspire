@@ -16,7 +16,7 @@ public static class GatewayRuntime
 {
     /// <summary>Builds and runs one configured reverse proxy with its own middleware.</summary>
     public static async Task RunAsync(string[] args, Action<GatewayOptions> configure,
-        Action<WebApplication, GatewayOptions> configurePipeline)
+        Action<IApplicationBuilder, GatewayOptions> configurePipeline, string? policyTelemetryName = null)
     {
         var builder = WebApplication.CreateBuilder(args);
         var options = builder.Configuration.GetSection("Gateway").Get<GatewayOptions>() ?? new();
@@ -47,16 +47,22 @@ public static class GatewayRuntime
                 }])
             .ConfigureHttpClient((_, handler) => configureBackend(handler));
 
-        ConfigureTelemetry(builder);
+        ConfigureTelemetry(builder, policyTelemetryName);
         var app = builder.Build();
         UseHealthListener(app);
-        configurePipeline(app, options);
-        app.MapReverseProxy();
+        // Only a matched YARP route executes gateway authentication and policies.
+        app.MapReverseProxy(proxy =>
+        {
+            configurePipeline(proxy, options);
+            proxy.UseSessionAffinity();
+            proxy.UseLoadBalancing();
+            proxy.UsePassiveHealthChecks();
+        });
         await app.RunAsync();
     }
 
     /// <summary>Configures OpenTelemetry using the standard Aspire OTLP environment variables.</summary>
-    public static void ConfigureTelemetry(WebApplicationBuilder builder)
+    public static void ConfigureTelemetry(WebApplicationBuilder builder, string? policyTelemetryName = null)
     {
         builder.Logging.AddOpenTelemetry(options =>
         {
@@ -65,11 +71,24 @@ public static class GatewayRuntime
         });
 
         var telemetry = builder.Services.AddOpenTelemetry()
-            .WithTracing(tracing => tracing.AddAspNetCoreInstrumentation(options =>
-                options.Filter = context => context.Connection.LocalPort != GatewayTls.HealthPort)
-                .AddHttpClientInstrumentation())
-            .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation()
-                .AddHttpClientInstrumentation().AddRuntimeInstrumentation());
+            .WithTracing(tracing =>
+            {
+                tracing.AddAspNetCoreInstrumentation(options =>
+                    options.Filter = context => context.Connection.LocalPort != GatewayTls.HealthPort)
+                    .AddHttpClientInstrumentation();
+                if (policyTelemetryName is not null)
+                {
+                    tracing.AddSource(policyTelemetryName);
+                }
+            })
+            .WithMetrics(metrics =>
+            {
+                metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddRuntimeInstrumentation();
+                if (policyTelemetryName is not null)
+                {
+                    metrics.AddMeter(policyTelemetryName);
+                }
+            });
 
         if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
         {
@@ -105,7 +124,7 @@ public static class GatewayRuntime
         });
     }
 
-    private static void Validate(GatewayOptions options)
+    internal static void Validate(GatewayOptions options)
     {
         if (!Uri.TryCreate(options.BackendAddress, UriKind.Absolute, out var backend) ||
             (backend.Scheme != "https" && backend.Scheme != "http") ||
@@ -113,6 +132,10 @@ public static class GatewayRuntime
             !string.IsNullOrEmpty(backend.Query))
         {
             throw new InvalidOperationException("A valid absolute HTTP(S) backend address is required.");
+        }
+        if (backend.Scheme == "http" && !options.AllowInsecureHttpBackend)
+        {
+            throw new InvalidOperationException("Plaintext HTTP backends require explicit local-test opt-in.");
         }
         if (backend.Scheme != "https" &&
             (!string.IsNullOrWhiteSpace(options.BackendCa) ||

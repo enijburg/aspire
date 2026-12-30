@@ -5,6 +5,8 @@ public sealed class GatewayOptions
 {
     /// <summary>Absolute HTTP or HTTPS backend address.</summary>
     public string? BackendAddress { get; set; }
+    /// <summary>Explicitly allow a plaintext HTTP backend for local testing.</summary>
+    public bool AllowInsecureHttpBackend { get; set; }
     /// <summary>PEM server certificate path.</summary>
     public string? ServerCertificate { get; set; }
     /// <summary>PEM server private key path.</summary>
@@ -27,6 +29,8 @@ public sealed class GatewayOptions
     public string? AllowedSyntheticKeys { get; set; }
     /// <summary>Optional supported policy XML file.</summary>
     public string? PolicyFile { get; set; }
+    /// <summary>Optional mounted Base64 signing key file resolved by an explicit JWT policy named value.</summary>
+    public string? JwtSigningKeyFile { get; set; }
     /// <summary>Path prefix matched by the reverse proxy.</summary>
     public string RoutePrefix { get; set; } = "/";
     /// <summary>Backend activity timeout, in seconds.</summary>

@@ -14,6 +14,7 @@
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
     <ProjectReference Include="../../../src/Aspire.Testing.MSTest/Aspire.Testing.MSTest.csproj" />
+    <ProjectReference Include="../../../src/Aspire.Hosting.DevJwt/Aspire.Hosting.DevJwt.csproj" />
     <ProjectReference Include="../../../src/Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
     <ProjectReference Include="../../../src/Aspire.ApiManagementSimulator/Aspire.ApiManagementSimulator.csproj" />
     <ProjectReference Include="../GatewaySimulation.AppHost/GatewaySimulation.AppHost.csproj" IsAspireProjectResource="false" />

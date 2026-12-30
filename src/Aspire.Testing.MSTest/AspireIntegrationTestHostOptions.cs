@@ -8,16 +8,10 @@ namespace Aspire.Testing.MSTest;
 /// </summary>
 public sealed class AspireIntegrationTestHostOptions
 {
-    /// <summary>
-    /// The name of the environment variable whose presence indicates the test is running
-    /// under an Aspire AppHost (orchestrator mode). When the variable is absent or empty
-    /// the host operates in standalone mode.
-    /// </summary>
-    /// <remarks>
-    /// The default value is <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> which the Aspire orchestrator
-    /// always sets for managed resources.
-    /// </remarks>
-    public string AppHostDetectionEnvVar { get; set; } = "OTEL_EXPORTER_OTLP_ENDPOINT";
+    /// <summary>Explicit execution mode; Auto uses the AppHost marker, not telemetry configuration.</summary>
+    public IntegrationTestExecutionMode ExecutionMode { get; set; }
+    /// <summary>Maximum duration of standalone creation, startup and readiness.</summary>
+    public TimeSpan StartupTimeout { get; set; } = TimeSpan.FromMinutes(3);
 
     /// <summary>
     /// The list of resources to register named <see cref="System.Net.Http.HttpClient"/>
@@ -35,7 +29,7 @@ public sealed class AspireIntegrationTestHostOptions
     /// <remarks>
     /// Required when running in standalone mode. Ignored in AppHost mode.
     /// </remarks>
-    public Func<Task<IDistributedApplicationTestingBuilder>>? CreateStandaloneBuilder { get; set; }
+    public Func<CancellationToken, Task<IDistributedApplicationTestingBuilder>>? CreateStandaloneBuilder { get; set; }
 
     /// <summary>
     /// An optional callback invoked after <see cref="CreateStandaloneBuilder"/> to further

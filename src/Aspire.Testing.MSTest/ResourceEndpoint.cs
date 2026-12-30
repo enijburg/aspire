@@ -26,5 +26,8 @@ public sealed record ResourceEndpoint(
     /// <summary>Optional primary message handler, including certificate and trust configuration.</summary>
     public Func<HttpMessageHandler>? HandlerFactory { get; init; }
 
+    /// <summary>Explicit local-development certificate validation bypass for this client only.</summary>
+    public bool AllowInsecureDevelopmentCertificate { get; init; }
+
     internal string EffectiveClientName => ClientName ?? Name;
 }

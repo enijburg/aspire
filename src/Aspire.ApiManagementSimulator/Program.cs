@@ -6,7 +6,7 @@ InboundPolicy? policy = null;
 await GatewayRuntime.RunAsync(args,
     options =>
     {
-        policy = InboundPolicy.Load(options.PolicyFile, options.SyntheticKeyHeader);
+        policy = InboundPolicy.Load(options.PolicyFile, options.SyntheticKeyHeader, signingKeyFile: options.JwtSigningKeyFile);
         if (policy.BackendAddress is { } backend)
         {
             if (options.BackendAddress is not null &&
@@ -49,4 +49,4 @@ await GatewayRuntime.RunAsync(args,
                 await next(context);
             }
         });
-    });
+    }, PolicyPipeline.TelemetryName);

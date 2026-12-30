@@ -1,3 +1,4 @@
+using System.Reflection;
 using Aspire.Hosting.ApplicationModel;
 
 namespace Aspire.Hosting.GatewaySimulators;
@@ -8,7 +9,9 @@ internal static class GatewaySimulatorHosting
         string image, string dockerfilePath, string? dockerBuildContext)
         where T : ContainerResource
     {
-        resource.WithImage(image, "0.1.0")
+        var version = typeof(GatewaySimulatorHosting).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "GatewaySimulatorImageTag").Value!;
+        resource.WithImage(image, version)
             .WithHttpsEndpoint(targetPort: 8443, name: "https", isProxied: false)
             .WithHttpEndpoint(targetPort: 8080, name: "health")
             .WithHttpHealthCheck("/health", endpointName: "health")
