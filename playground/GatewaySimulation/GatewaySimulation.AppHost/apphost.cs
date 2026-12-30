@@ -16,6 +16,7 @@ var backend = builder.AddDockerfile("backend", root,
     .WithHttpsEndpoint(targetPort: 8443, name: "https", isProxied: false)
     .WithHttpEndpoint(targetPort: 8080, name: "health")
     .WithHttpHealthCheck("/health", endpointName: "health")
+    .WithOtlpExporter()
     .WithBindMount(Cert("backend"), "/certificates/server.pem", isReadOnly: true)
     .WithBindMount(Key("backend"), "/certificates/server.key", isReadOnly: true)
     .WithBindMount(Cert("peer-ca"), "/certificates/client-ca.pem", isReadOnly: true)

@@ -78,6 +78,11 @@ internal sealed class InboundPolicy
             throw new InvalidOperationException("Policy namespaces are not supported.");
         }
 
+        if (HasNonWhitespaceText(element))
+        {
+            throw new InvalidOperationException("Unexpected policy element content.");
+        }
+
         switch (element.Name.LocalName)
         {
             case "check-header":

@@ -11,7 +11,8 @@ internal static class GatewaySimulatorHosting
         resource.WithImage(image, "0.1.0")
             .WithHttpsEndpoint(targetPort: 8443, name: "https", isProxied: false)
             .WithHttpEndpoint(targetPort: 8080, name: "health")
-            .WithHttpHealthCheck("/health", endpointName: "health");
+            .WithHttpHealthCheck("/health", endpointName: "health")
+            .WithOtlpExporter();
 
         if (dockerBuildContext is not null)
         {

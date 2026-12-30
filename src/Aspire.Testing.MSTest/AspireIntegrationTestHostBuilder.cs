@@ -160,6 +160,11 @@ public sealed class AspireIntegrationTestHostBuilder
         var host = new AspireIntegrationTestHost(options);
         try
         {
+            if (_resources.GroupBy(resource => resource.EffectiveClientName, StringComparer.OrdinalIgnoreCase)
+                .Any(group => group.Count() > 1 && group.Any(resource => resource.HandlerFactory is not null)))
+            {
+                throw new ArgumentException("The HTTP client name is already registered.");
+            }
             await host.BuildInternalAsync();
             return host;
         }
