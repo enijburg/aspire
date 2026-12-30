@@ -5,11 +5,11 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Aspire hosting extensions -->
-    <PackageVersion Include="Aspire.Hosting" Version="17.0.1" />
-    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />
-    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
-    <PackageVersion Include="Aspire.Hosting.Azure.Functions" Version="17.0.1" />
-    <PackageVersion Include="Aspire.Hosting.SqlServer" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.Azure.Functions" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.SqlServer" Version="17.0.2" />
     <!-- Azure Durable Task Scheduler -->
     <PackageVersion Include="Microsoft.DurableTask.Client.AzureManaged" Version="1.28.0" />
     <PackageVersion Include="Microsoft.DurableTask.Worker.AzureManaged" Version="1.28.0" />
@@ -39,7 +39,7 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
     <!-- Testing -->
-    <PackageVersion Include="Aspire.Hosting.Testing" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.Testing" Version="17.0.2" />
     <PackageVersion Include="MSTest" Version="4.5.3" />
     <PackageVersion Include="MSTest.TestFramework" Version="4.5.3" />
   </ItemGroup>
