@@ -1,0 +1,181 @@
+using Aspire.ApiManagementSimulator;
+using Aspire.GatewaySimulators;
+using Microsoft.AspNetCore.Http;
+
+namespace GatewaySimulation.Tests;
+
+[TestClass]
+public sealed class PolicyCompositionTests
+{
+    [TestMethod]
+    public async Task ApiAndProductPolicies_InheritAndExpandFragments()
+    {
+        using var fixture = new Fixture();
+        var options = new GatewayOptions
+        {
+            PolicyFragments = new() { ["synthetic-fragment"] = fixture.Write("fragment.xml",
+                """<fragment><set-header name="X-Scope" exists-action="append"><value>fragment</value></set-header></fragment>""") },
+            PolicyProducts = new() { ["synthetic-product"] = fixture.Write("product.xml",
+                """<policies><inbound><base/><include-fragment fragment-id="synthetic-fragment"/></inbound></policies>""") },
+            PolicyBackends = new() { ["synthetic-backend"] = "https://synthetic.invalid" },
+            PolicyApis = new() { ["synthetic-api"] = new() { PathPrefix = "/api", ProductId = "synthetic-product",
+                BackendId = "synthetic-backend", PolicyFile = fixture.Write("api.xml",
+                """<policies><inbound><base/><set-header name="X-Scope" exists-action="append"><value>@(context.Api.Id)</value></set-header></inbound></policies>""") } },
+            PolicyOperations = new() { ["synthetic-operation"] = new() { Method = "GET", Path = "/api/test",
+                ApiId = "synthetic-api", PolicyFile = fixture.Write("operation.xml",
+                """<policies><inbound><base/><set-header name="X-Scope" exists-action="append"><value>@(context.Operation.Id)</value></set-header></inbound></policies>""") } }
+        };
+        var policy = fixture.Policy("""
+            <policies><inbound><set-header name="X-Scope"><value>global</value></set-header></inbound></policies>
+            """, options);
+        var http = Context();
+        Assert.IsTrue(await policy.ApplyAsync(http));
+        CollectionAssert.AreEqual(new[] { "global", "fragment", "synthetic-api", "synthetic-operation" },
+            http.Request.Headers["X-Scope"].ToArray());
+        var context = PolicyContext.Get(http);
+        Assert.AreEqual("synthetic-backend", context.BackendId);
+        Assert.AreEqual("synthetic-product", context.ProductId);
+        Assert.IsTrue(policy.Describe().Any(line => line.Contains("product:synthetic-product/set-header", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public void Fragments_RejectCyclesEvenWhenUnused()
+    {
+        using var fixture = new Fixture();
+        var options = new GatewayOptions { PolicyFragments = new()
+        {
+            ["synthetic-a"] = fixture.Write("a.xml", """<fragment><include-fragment fragment-id="synthetic-b"/></fragment>"""),
+            ["synthetic-b"] = fixture.Write("b.xml", """<fragment><include-fragment fragment-id="synthetic-a"/></fragment>""")
+        }};
+        Assert.ThrowsExactly<InvalidOperationException>(() => fixture.Policy("<policies/>", options));
+    }
+
+    [TestMethod]
+    public void ApiRegistration_RejectsOperationOutsideApiPrefix()
+    {
+        using var fixture = new Fixture();
+        var options = new GatewayOptions
+        {
+            PolicyApis = new() { ["synthetic-api"] = new() { PathPrefix = "/api/synthetic" } },
+            PolicyOperations = new() { ["synthetic-op"] = new() { Method = "GET", Path = "/api/test", ApiId = "synthetic-api" } }
+        };
+        Assert.ThrowsExactly<InvalidOperationException>(() => fixture.Policy("<policies/>", options));
+    }
+
+    [TestMethod]
+    public async Task BackendSelection_OnlyAllowsRegisteredDestinations()
+    {
+        using var fixture = new Fixture();
+        var options = new GatewayOptions { PolicyBackends = new() { ["synthetic-backend"] = "https://synthetic.invalid" } };
+        var policy = fixture.Policy("""
+            <policies><inbound><set-backend-service backend-id='@(context.Request.Url.Query.GetValueOrDefault("backend", ""))'/></inbound></policies>
+            """, options);
+        var http = Context();
+        http.Request.QueryString = new QueryString("?backend=synthetic-backend");
+        Assert.IsTrue(await policy.ApplyAsync(http));
+        Assert.AreEqual("synthetic-backend", PolicyContext.Get(http).BackendId);
+        http = Context();
+        http.Request.QueryString = new QueryString("?backend=unregistered");
+        Assert.IsFalse(await policy.ApplyAsync(http));
+        Assert.AreEqual(502, http.Response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ForwardRequest_FailureExposesPolicyLocation()
+    {
+        using var fixture = new Fixture();
+        var policy = fixture.Policy("""
+            <policies><backend><forward-request id="synthetic-forward" timeout-ms="250" fail-on-error-status-code="true"/></backend>
+              <on-error><set-header name="X-Scope"><value>@(context.LastError.Scope)</value></set-header>
+                <set-header name="X-Policy"><value>@(context.LastError.PolicyId)</value></set-header>
+                <set-header name="X-Path"><value>@(context.LastError.Path)</value></set-header></on-error></policies>
+            """);
+        var http = Context();
+        await policy.ExecuteAsync(http, async () =>
+        {
+            var context = PolicyContext.Get(http);
+            Assert.AreEqual(TimeSpan.FromMilliseconds(250), context.ForwardOptions!.Timeout);
+            http.Response.StatusCode = 503;
+            Assert.IsFalse(await context.OnBackendHeaders!());
+        }, supportsResponseHook: true);
+        Assert.AreEqual(503, http.Response.StatusCode);
+        Assert.AreEqual("global", http.Response.Headers["X-Scope"].ToString());
+        Assert.AreEqual("synthetic-forward", http.Response.Headers["X-Policy"].ToString());
+        Assert.AreEqual("backend[1]/forward-request[1]", http.Response.Headers["X-Path"].ToString());
+    }
+
+    [TestMethod]
+    public void ForwardRequest_MustBeTerminalBackendStep()
+    {
+        using var fixture = new Fixture();
+        Assert.ThrowsExactly<InvalidOperationException>(() => fixture.Policy("""
+            <policies><backend><forward-request/><set-header name="X-Test"><value>synthetic</value></set-header></backend></policies>
+            """));
+    }
+
+    [TestMethod]
+    public async Task HeaderOnlyOutbound_StreamIsNotBuffered()
+    {
+        using var fixture = new Fixture();
+        var policy = fixture.Policy("""
+            <policies><outbound><set-header name="X-Stream"><value>synthetic</value></set-header></outbound>
+              <on-error><set-body>Synthetic error</set-body></on-error></policies>
+            """);
+        var http = Context();
+        using var output = new MemoryStream();
+        http.Response.Body = output;
+        await policy.ExecuteAsync(http, async () =>
+        {
+            Assert.AreSame(output, http.Response.Body);
+            Assert.IsTrue(await PolicyContext.Get(http).OnBackendHeaders!());
+            Assert.AreEqual("synthetic", http.Response.Headers["X-Stream"].ToString());
+            await http.Response.Body.WriteAsync(new byte[1024 * 1024 + 64]);
+        }, supportsResponseHook: true);
+        Assert.AreEqual(1024 * 1024 + 64L, output.Length);
+    }
+
+    [TestMethod]
+    public async Task BodyDependentOutbound_RemainsBuffered()
+    {
+        using var fixture = new Fixture();
+        var policy = fixture.Policy("""
+            <policies><outbound><set-header name="X-Body"><value>@(context.Response.Body.As&lt;string&gt;(preserveContent: true))</value></set-header></outbound></policies>
+            """);
+        var http = Context();
+        using var output = new MemoryStream();
+        http.Response.Body = output;
+        await policy.ExecuteAsync(http, async () =>
+        {
+            Assert.AreNotSame(output, http.Response.Body);
+            Assert.IsTrue(await PolicyContext.Get(http).OnBackendHeaders!());
+            await http.Response.WriteAsync("synthetic");
+        }, supportsResponseHook: true);
+        Assert.AreEqual("synthetic", http.Response.Headers["X-Body"].ToString());
+    }
+
+    private static DefaultHttpContext Context()
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Scheme = "https";
+        http.Request.Host = new HostString("synthetic.invalid");
+        http.Request.Method = "GET";
+        http.Request.Path = "/api/test";
+        return http;
+    }
+
+    private sealed class Fixture : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("synthetic-composition-");
+        internal string Write(string name, string content)
+        {
+            var path = Path.Combine(_directory.FullName, name);
+            File.WriteAllText(path, content);
+            return path;
+        }
+
+        internal InboundPolicy Policy(string content, GatewayOptions? options = null) =>
+            InboundPolicy.Load(Write("policy.xml", content), null, options: options);
+
+        public void Dispose() => _directory.Delete(recursive: true);
+    }
+}

@@ -61,6 +61,35 @@ public static class GatewayRuntime
         await app.RunAsync();
     }
 
+    /// <summary>Runs a policy-directed gateway using YARP direct forwarding and shared TLS configuration.</summary>
+    public static async Task RunDirectAsync(string[] args, Action<GatewayOptions> configure,
+        Func<GatewayOptions, IHttpForwarder, HttpMessageInvoker, ILogger, RequestDelegate> createHandler,
+        string? policyTelemetryName = null)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        var options = builder.Configuration.GetSection("Gateway").Get<GatewayOptions>() ?? new();
+        configure(options);
+        Validate(options);
+        using var tls = new GatewayTls();
+        tls.Configure(builder, options);
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
+            AutomaticDecompression = System.Net.DecompressionMethods.None,
+            EnableMultipleHttp2Connections = true,
+            ConnectTimeout = TimeSpan.FromSeconds(options.BackendTimeoutSeconds)
+        };
+        using var client = new HttpMessageInvoker(handler);
+        tls.CreateBackendConfiguration(options)(handler);
+        builder.Services.AddHttpForwarder();
+        ConfigureTelemetry(builder, policyTelemetryName);
+        var app = builder.Build();
+        UseHealthListener(app);
+        var execute = createHandler(options, app.Services.GetRequiredService<IHttpForwarder>(), client, app.Logger);
+        app.Map(options.RoutePrefix.TrimEnd('/') + "/{**catch-all}", execute);
+        await app.RunAsync();
+    }
+
     /// <summary>Configures OpenTelemetry using the standard Aspire OTLP environment variables.</summary>
     public static void ConfigureTelemetry(WebApplicationBuilder builder, string? policyTelemetryName = null)
     {
@@ -126,7 +155,25 @@ public static class GatewayRuntime
 
     internal static void Validate(GatewayOptions options)
     {
-        if (!Uri.TryCreate(options.BackendAddress, UriKind.Absolute, out var backend) ||
+        ValidateBackendAddress(options, options.BackendAddress);
+        foreach (var address in options.PolicyBackends.Values) ValidateBackendAddress(options, address);
+        if (options.BackendTimeoutSeconds is < 1 or > 600 ||
+            !options.RoutePrefix.StartsWith('/') || options.RoutePrefix.Contains('{') ||
+            options.RoutePrefix.Contains('}') || options.RoutePrefix.Contains('?'))
+        {
+            throw new InvalidOperationException("Invalid route prefix or backend timeout.");
+        }
+        if (options.SyntheticKeyHeader is not null &&
+            (!SyntheticKey.IsHeaderName(options.SyntheticKeyHeader) ||
+             !options.SyntheticKeyHeader.StartsWith("X-", StringComparison.OrdinalIgnoreCase) ||
+             options.SyntheticKeyHeader.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException("Synthetic key header must be a dedicated X- header.");
+        }
+    }
+    private static void ValidateBackendAddress(GatewayOptions options, string? address)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var backend) ||
             (backend.Scheme != "https" && backend.Scheme != "http") ||
             !string.IsNullOrEmpty(backend.UserInfo) || !string.IsNullOrEmpty(backend.Fragment) ||
             !string.IsNullOrEmpty(backend.Query))
@@ -143,19 +190,6 @@ public static class GatewayRuntime
              !string.IsNullOrWhiteSpace(options.BackendClientKey)))
         {
             throw new InvalidOperationException("Backend TLS options require an HTTPS backend.");
-        }
-        if (options.BackendTimeoutSeconds is < 1 or > 600 ||
-            !options.RoutePrefix.StartsWith('/') || options.RoutePrefix.Contains('{') ||
-            options.RoutePrefix.Contains('}') || options.RoutePrefix.Contains('?'))
-        {
-            throw new InvalidOperationException("Invalid route prefix or backend timeout.");
-        }
-        if (options.SyntheticKeyHeader is not null &&
-            (!SyntheticKey.IsHeaderName(options.SyntheticKeyHeader) ||
-             !options.SyntheticKeyHeader.StartsWith("X-", StringComparison.OrdinalIgnoreCase) ||
-             options.SyntheticKeyHeader.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new InvalidOperationException("Synthetic key header must be a dedicated X- header.");
         }
     }
 }

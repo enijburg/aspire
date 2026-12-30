@@ -12,5 +12,5 @@ internal readonly record struct PolicyOutcome(PolicyFlow Flow, int Status = 0, P
 
     internal static PolicyOutcome Reject(PolicyContext context, int status, string source, string reason,
         string message, string? body = null, IReadOnlyDictionary<string, StringValues>? headers = null) =>
-        new(PolicyFlow.Reject, status, new PolicyError(source, reason, message, context.Section), body, headers);
+        new(PolicyFlow.Reject, status, new PolicyError(source, reason, message, context.Section, context.Location.Scope, context.Location.Path, context.Location.Id), body, headers);
 }

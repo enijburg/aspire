@@ -6,10 +6,10 @@ namespace Aspire.ApiManagementSimulator;
 internal static class ChoosePolicy
 {
     internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element, PolicyExpressions expressions,
-        Func<IEnumerable<XElement>, PolicyPipeline> compileChildren, out bool mayReadRequestBody)
+        Func<IEnumerable<XElement>, PolicyPipeline> compileChildren, out bool mayReadRequestBody, out bool responseBuffer, out IReadOnlyList<PolicyPipeline> compiledBranches)
     {
-        Attributes(element);
-        var branches = new List<(Func<PolicyContext, object?> Condition, bool Capture, PolicyPipeline Pipeline)>();
+        Attributes(element, "id");
+        var branches = new List<(Func<PolicyContext, object?> Condition, bool Capture, bool ResponseBody, PolicyPipeline Pipeline)>();
         PolicyPipeline? otherwise = null;
         foreach (var child in element.Elements())
         {
@@ -20,7 +20,8 @@ internal static class ChoosePolicy
                 var condition = expressions.Compile((string?)child.Attribute("condition") ??
                     throw new InvalidOperationException("Missing choose condition."));
                 var capture = expressions.TakeRequestBodyRequirement();
-                branches.Add((condition, capture, compileChildren(child.Elements())));
+                var responseBody = expressions.TakeResponseBodyRequirement();
+                branches.Add((condition, capture, responseBody, compileChildren(child.Elements())));
             }
             else if (child.Name == "otherwise" && otherwise is null && branches.Count > 0)
             {
@@ -32,6 +33,9 @@ internal static class ChoosePolicy
         if (branches.Count == 0) throw new InvalidOperationException("Choose requires at least one when branch.");
         mayReadRequestBody = branches.Any(branch => branch.Capture || branch.Pipeline.MayReadRequestBody) ||
             otherwise?.MayReadRequestBody == true;
+        responseBuffer = branches.Any(branch => branch.ResponseBody || branch.Pipeline.RequiresResponseBuffer) ||
+            otherwise?.RequiresResponseBuffer == true;
+        compiledBranches = otherwise is null ? branches.Select(branch => branch.Pipeline).ToArray() : branches.Select(branch => branch.Pipeline).Append(otherwise).ToArray();
         return async http =>
         {
             var context = PolicyContext.Get(http);

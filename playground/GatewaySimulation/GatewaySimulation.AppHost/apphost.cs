@@ -75,9 +75,17 @@ var apim = builder.AddApiManagementSimulator("apim", dockerBuildContext: root)
         "synthetic-gateway", "urn:synthetic:collector")
     .WithPolicySchema("synthetic-content", Path.Combine(builder.AppHostDirectory, "synthetic-content.schema.json"))
     .WithPolicyFile(policyPath)
-    .WithOperationPolicy("synthetic-get", "GET", "/api/test")
-    .WithOperationPolicy("synthetic-post", "POST", "/api/test")
-    .WithOperationPolicy("synthetic-put", "PUT", "/api/synthetic/{reference}",
+    .WithNamedBackend("synthetic-secondary", fixtures.GetEndpoint("https"))
+    .WithPolicyFragment("synthetic-fragment", Path.Combine(builder.AppHostDirectory, "synthetic-fragment.xml"))
+    .WithProductPolicy("synthetic-product", Path.Combine(builder.AppHostDirectory, "synthetic-product.xml"))
+    .WithApiPolicy("synthetic-api", "/api", productId: "synthetic-product")
+    .WithApiPolicy("synthetic-stream-api", "/api/stream", Path.Combine(builder.AppHostDirectory, "synthetic-stream-api.xml"),
+        backendId: "synthetic-secondary", productId: "synthetic-product")
+    .WithApiOperationPolicy("synthetic-stream-api", "synthetic-stream", "GET", "/api/stream/large")
+    .WithApiOperationPolicy("synthetic-stream-api", "synthetic-fail", "GET", "/api/stream/fail")
+    .WithApiOperationPolicy("synthetic-api", "synthetic-get", "GET", "/api/test")
+    .WithApiOperationPolicy("synthetic-api", "synthetic-post", "POST", "/api/test")
+    .WithApiOperationPolicy("synthetic-api", "synthetic-put", "PUT", "/api/synthetic/{reference}",
         Path.Combine(builder.AppHostDirectory, "synthetic-operation.xml"))
     .WaitFor(backend)
     .WaitFor(fixtures);

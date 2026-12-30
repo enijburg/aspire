@@ -17,6 +17,12 @@ internal static class SyntheticPolicyFixtures
         {
             var identityKey = Key(app.Configuration["SyntheticFixture:IdentityKey"]);
             var logs = new ConcurrentDictionary<Guid, string>();
+            app.MapGet("/synthetic/large", (HttpContext http) =>
+                http.Request.Headers["X-Synthetic-Product"].ToString() == "synthetic-product" &&
+                http.Request.Headers["X-Synthetic-Api"].ToString() == "synthetic-stream-api"
+                    ? Results.Text(new string('s', 1024 * 1024 + 64), "text/plain")
+                    : Results.StatusCode(403));
+            app.MapGet("/synthetic/fail", () => Results.StatusCode(503));
             app.MapPost("/synthetic/token", (HttpContext http, JsonObject request) =>
             {
                 if (http.Request.Headers["X-Synthetic-Subscription"].ToString() != "synthetic-access" ||

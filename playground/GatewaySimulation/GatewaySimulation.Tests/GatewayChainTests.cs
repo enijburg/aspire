@@ -437,6 +437,27 @@ public sealed class GatewayChainTests
         Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task NamedBackend_ComposedScopes_StreamLargeResponse()
+    {
+        using var response = await SendAsync("alpha", path: "/api/stream/large");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("synthetic-stream-api", response.Headers.GetValues("X-Synthetic-Stream").Single());
+        Assert.AreEqual(1024 * 1024 + 64, (await response.Content.ReadAsByteArrayAsync()).Length);
+    }
+
+    [TracedTestMethod(HttpStatusCode.ServiceUnavailable)]
+    public async Task ExplicitForward_BackendErrorInvokesScopedErrorPolicy()
+    {
+        using var response = await SendAsync("alpha", path: "/api/stream/fail");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.AreEqual("synthetic-forward", response.Headers.GetValues("X-Synthetic-Failure").Single());
+        var log = await ReadLogAsync(response);
+        Assert.AreEqual("BackendErrorStatus", log["reason"]?.ToString());
+    }
+
     private static async Task<HttpResponseMessage> SendExchangeAsync(string scenario, string? body,
         string query = "", string access = "synthetic-access")
     {

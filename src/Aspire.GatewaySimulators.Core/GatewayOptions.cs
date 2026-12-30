@@ -31,6 +31,14 @@ public sealed class GatewayOptions
     public string? PolicyFile { get; set; }
     /// <summary>Optional explicit method/path operations with inherited or local policy files.</summary>
     public Dictionary<string, PolicyOperationOptions> PolicyOperations { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Named forwarding destinations, sharing the configured backend TLS settings.</summary>
+    public Dictionary<string, string> PolicyBackends { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Read-only reusable policy fragments.</summary>
+    public Dictionary<string, string> PolicyFragments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>API registrations, each with a path prefix and optional policy and backend.</summary>
+    public Dictionary<string, PolicyApiOptions> PolicyApis { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Product policy files selected through explicit API registration, not request headers.</summary>
+    public Dictionary<string, string> PolicyProducts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Optional mounted Base64 signing key file resolved by an explicit JWT policy named value.</summary>
     public string? JwtSigningKeyFile { get; set; }
     /// <summary>Nonsecret policy named values.</summary>
@@ -75,6 +83,22 @@ public sealed class PolicyOperationOptions
     public string Method { get; set; } = "";
     /// <summary>Absolute request path with optional single-segment named parameters.</summary>
     public string Path { get; set; } = "";
-    /// <summary>Read-only policy XML file; omitted sections inherit the global policy.</summary>
+    /// <summary>Optional API registration to which this operation belongs.</summary>
+    public string? ApiId { get; set; }
+    /// <summary>Read-only policy XML file; omitted sections inherit the parent policy.</summary>
     public string? PolicyFile { get; set; }
+}
+
+
+/// <summary>Explicit synthetic API registration.</summary>
+public sealed class PolicyApiOptions
+{
+    /// <summary>Absolute prefix that must contain every registered operation.</summary>
+    public string PathPrefix { get; set; } = "";
+    /// <summary>Optional API-local read-only policy file.</summary>
+    public string? PolicyFile { get; set; }
+    /// <summary>Optional named default backend.</summary>
+    public string? BackendId { get; set; }
+    /// <summary>Optional statically selected synthetic product.</summary>
+    public string? ProductId { get; set; }
 }

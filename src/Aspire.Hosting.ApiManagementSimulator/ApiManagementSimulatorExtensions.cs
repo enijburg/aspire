@@ -208,6 +208,49 @@ public static class ApiManagementSimulatorExtensions
             GatewaySimulatorHosting.Mount(resource, policyFile, "/certificates/operation-" + id + ".xml", prefix + "PolicyFile");
     }
 
+    /// <summary>Registers a named forwarding backend using the existing shared backend TLS settings.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithNamedBackend(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string backendId, EndpointReference endpoint) =>
+        resource.WithEnvironment("Gateway__PolicyBackends__" + ConfigurationName(backendId), endpoint);
+
+    /// <summary>Registers a named forwarding backend using an explicit local URL.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithNamedBackend(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string backendId, string address) =>
+        resource.WithEnvironment("Gateway__PolicyBackends__" + ConfigurationName(backendId), address);
+
+    /// <summary>Registers a read-only XML policy fragment.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyFragment(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string fragmentId, string path) =>
+        GatewaySimulatorHosting.Mount(resource, path, "/certificates/fragment-" + ConfigurationName(fragmentId) + ".xml",
+            "PolicyFragments__" + fragmentId);
+
+    /// <summary>Registers a synthetic product scope with a read-only policy file.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithProductPolicy(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string productId, string path) =>
+        GatewaySimulatorHosting.Mount(resource, path, "/certificates/product-" + ConfigurationName(productId) + ".xml",
+            "PolicyProducts__" + productId);
+
+    /// <summary>Registers an API with an explicit optional product, named backend and policy.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithApiPolicy(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string apiId, string pathPrefix,
+        string? policyFile = null, string? backendId = null, string? productId = null)
+    {
+        var id = ConfigurationName(apiId);
+        var prefix = "PolicyApis__" + id + "__";
+        resource.WithEnvironment("Gateway__" + prefix + "PathPrefix", pathPrefix);
+        if (backendId is not null) resource.WithEnvironment("Gateway__" + prefix + "BackendId", ConfigurationName(backendId));
+        if (productId is not null) resource.WithEnvironment("Gateway__" + prefix + "ProductId", ConfigurationName(productId));
+        return policyFile is null ? resource :
+            GatewaySimulatorHosting.Mount(resource, policyFile, "/certificates/api-" + id + ".xml", prefix + "PolicyFile");
+    }
+
+    /// <summary>Registers an API-specific method/path operation; operation IDs are unique across the simulator.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithApiOperationPolicy(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string apiId, string operationId,
+        string method, string pathTemplate, string? policyFile = null) =>
+        resource.WithOperationPolicy(operationId, method, pathTemplate, policyFile)
+            .WithEnvironment("Gateway__PolicyOperations__" + ConfigurationName(operationId) + "__ApiId", ConfigurationName(apiId));
+
     /// <summary>Loads a supported API policy XML file.</summary>
     public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyFile(
         this IResourceBuilder<ApiManagementSimulatorResource> resource, string path) =>

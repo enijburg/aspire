@@ -1,0 +1,3 @@
+<fragment>
+  <set-header id="synthetic-fragment-header" name="X-Synthetic-Product"><value>@(context.Product.Id)</value></set-header>
+</fragment>
