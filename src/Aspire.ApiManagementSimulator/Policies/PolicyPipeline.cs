@@ -3,7 +3,7 @@ using System.Diagnostics.Metrics;
 
 namespace Aspire.ApiManagementSimulator;
 
-// Compiled, ordered policy slices; each step owns its own parsing and execution.
+// Each policy slice owns its parsing and execution. Pipeline owns ordering and failure semantics.
 internal sealed class PolicyPipeline
 {
     internal const string TelemetryName = "Aspire.ApiManagementSimulator.Policies";
@@ -14,12 +14,15 @@ internal sealed class PolicyPipeline
     private readonly List<Step> _steps = [];
 
     internal int Count => _steps.Count;
+    internal bool MayReadRequestBody => _steps.Any(step => step.CaptureRequestBody || step.MayReadRequestBody);
 
-    internal void Add(string name, Func<HttpContext, Task<bool>> execute) =>
-        _steps.Add(new Step(name, execute));
+    internal void Add(string name, Func<HttpContext, Task<PolicyOutcome>> execute,
+        bool captureRequestBody = false, bool mayReadRequestBody = false) =>
+        _steps.Add(new Step(name, execute, captureRequestBody, mayReadRequestBody));
 
-    internal async Task<bool> ApplyAsync(HttpContext context)
+    internal async Task<PolicyOutcome> ApplyAsync(HttpContext http)
     {
+        var context = PolicyContext.Get(http);
         foreach (var step in _steps)
         {
             using var activity = Activities.StartActivity("apim.policy." + step.Name);
@@ -27,37 +30,44 @@ internal sealed class PolicyPipeline
             var outcome = "error";
             try
             {
-                var proceed = await step.Execute(context);
-                outcome = proceed ? "continue" : "reject";
-                if (!proceed)
+                if (step.CaptureRequestBody) await context.CaptureRequestAsync();
+                var result = await step.Execute(http);
+                outcome = result.Flow switch { PolicyFlow.Continue => "continue", PolicyFlow.ReturnResponse => "respond", _ => "reject" };
+                if (result.Flow != PolicyFlow.Continue)
                 {
-                    activity?.SetTag("http.response.status_code", context.Response.StatusCode);
-                    return false;
+                    activity?.SetTag("http.response.status_code",
+                        result.Flow == PolicyFlow.Reject ? result.Status : http.Response.StatusCode);
+                    return result;
                 }
             }
-            catch
+            catch (PolicyBodyLimitException)
             {
                 activity?.SetStatus(ActivityStatusCode.Error);
-                var policy = PolicyContext.Get(context);
-                policy.LastError ??= new(step.Name, "PolicyExecutionFailure", "Policy execution failed.", policy.Section);
-                throw;
+                return PolicyOutcome.Reject(context, context.Section is "inbound" or "backend" ? 413 : 502,
+                    step.Name, "BodyLimitExceeded", "Policy body limit exceeded.");
+            }
+            catch (OperationCanceledException) when (!http.RequestAborted.IsCancellationRequested)
+            {
+                activity?.SetStatus(ActivityStatusCode.Error);
+                return PolicyOutcome.Reject(context, 502, step.Name, "Timeout", "Policy execution timed out.");
+            }
+            catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
+            {
+                activity?.SetStatus(ActivityStatusCode.Error);
+                return PolicyOutcome.Reject(context, 500, step.Name, "PolicyExecutionFailure", "Policy execution failed.");
             }
             finally
             {
-                // Only bounded policy names and outcomes. Never include request headers, keys or tokens.
                 activity?.SetTag("apim.policy.name", step.Name);
                 activity?.SetTag("apim.policy.outcome", outcome);
-                var tags = new TagList
-                {
-                    { "apim.policy.name", step.Name },
-                    { "apim.policy.outcome", outcome }
-                };
+                var tags = new TagList { { "apim.policy.name", step.Name }, { "apim.policy.outcome", outcome } };
                 Executions.Add(1, tags);
                 Duration.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds, tags);
             }
         }
-        return true;
+        return PolicyOutcome.Continue;
     }
 
-    private sealed record Step(string Name, Func<HttpContext, Task<bool>> Execute);
+    private sealed record Step(string Name, Func<HttpContext, Task<PolicyOutcome>> Execute,
+        bool CaptureRequestBody, bool MayReadRequestBody);
 }

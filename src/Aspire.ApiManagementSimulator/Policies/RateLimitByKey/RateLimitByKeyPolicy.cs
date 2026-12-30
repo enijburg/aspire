@@ -56,13 +56,13 @@ internal sealed class RateLimitByKeyPolicy
             clock, calls, seconds, retry, remaining, total);
     }
 
-    internal Task<bool> ApplyAsync(HttpContext context)
+    internal Task<PolicyOutcome> ApplyAsync(HttpContext context)
     {
         var key = _keySelector(context);
         if (string.IsNullOrWhiteSpace(key) || key.Length > 512 || key.Any(char.IsControl))
         {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
-            return Task.FromResult(false);
+            return Task.FromResult(PolicyOutcome.Reject(PolicyContext.Get(context), 400,
+                "rate-limit-by-key", "InvalidCounterKey", "Rate limit counter key is invalid."));
         }
 
         int remaining;
@@ -90,8 +90,8 @@ internal sealed class RateLimitByKeyPolicy
                 if (_buckets.Count >= MaxKeys)
                 {
                     // Fail closed rather than evict a live counter or allow unbounded growth.
-                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                    return Task.FromResult(false);
+                    return Task.FromResult(PolicyOutcome.Reject(PolicyContext.Get(context), 503,
+                        "rate-limit-by-key", "CounterCapacityExceeded", "Rate limit counter capacity exceeded."));
                 }
                 bucket = new Queue<long>();
                 _buckets.Add(key, bucket);
@@ -117,10 +117,16 @@ internal sealed class RateLimitByKeyPolicy
         }
         if (!allowed)
         {
-            context.Response.Headers[_retryHeader] = retryAfter.ToString(CultureInfo.InvariantCulture);
-            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            var headers = new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>(StringComparer.OrdinalIgnoreCase)
+            {
+                [_retryHeader] = retryAfter.ToString(CultureInfo.InvariantCulture)
+            };
+            if (_remainingHeader is { } remainingName) headers[remainingName] = remaining.ToString(CultureInfo.InvariantCulture);
+            if (_totalHeader is { } totalName) headers[totalName] = _calls.ToString(CultureInfo.InvariantCulture);
+            return Task.FromResult(PolicyOutcome.Reject(PolicyContext.Get(context), 429,
+                "rate-limit-by-key", "RateLimitExceeded", "Rate limit exceeded.", headers: headers));
         }
-        return Task.FromResult(allowed);
+        return Task.FromResult(PolicyOutcome.Continue);
     }
 
     private void Expire(Queue<long> bucket, long now)

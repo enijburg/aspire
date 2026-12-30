@@ -384,6 +384,59 @@ public sealed class GatewayChainTests
         Assert.AreEqual("SizeExceeded", log["reason"]?.ToString());
     }
 
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task OperationPolicy_ValidatesAndMapsOriginalPathParameter()
+    {
+        const string payload = """{"reference":"synthetic-reference","quantity":3}""";
+        using var client = _host!.CreateClient("alpha");
+        using var request = new HttpRequestMessage(HttpMethod.Put, "/api/synthetic/synthetic-route");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken());
+        request.Headers.Add("X-Test-Mode", "allowed");
+        request.Headers.Add("X-Synthetic-Operation-Reference", "synthetic-spoof");
+        request.Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("synthetic-put", response.Headers.GetValues("X-Synthetic-Operation").Single());
+        var result = await response.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.AreEqual(payload, result!["body"]?.ToString());
+        Assert.AreEqual("synthetic-route", result["reference"]?.ToString());
+    }
+
+    [TracedTestMethod(HttpStatusCode.BadRequest)]
+    public async Task OperationPolicy_InvalidBodyTriggersInheritedErrorPipeline()
+    {
+        using var client = _host!.CreateClient("alpha");
+        using var request = new HttpRequestMessage(HttpMethod.Put, "/api/synthetic/synthetic-route");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken());
+        request.Headers.Add("X-Test-Mode", "allowed");
+        request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        var log = await ReadLogAsync(response);
+        Assert.AreEqual("SchemaMismatch", log["reason"]?.ToString());
+    }
+
+    [TracedTestMethod(HttpStatusCode.Unauthorized)]
+    public async Task JwtRejection_ExecutesErrorPipelineAndRetainsChallenge()
+    {
+        using var response = await SendAsync("alpha", includeToken: false);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.IsTrue(response.Headers.WwwAuthenticate.Any(value => value.Scheme == "Bearer"));
+        var log = await ReadLogAsync(response);
+        Assert.AreEqual("TokenNotPresent", log["reason"]?.ToString());
+    }
+
+    [TracedTestMethod(HttpStatusCode.NotFound)]
+    public async Task RegisteredOperation_RejectsUnmatchedMethod()
+    {
+        using var response = await SendAsync("alpha", path: "/api/synthetic/synthetic-route");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     private static async Task<HttpResponseMessage> SendExchangeAsync(string scenario, string? body,
         string query = "", string access = "synthetic-access")
     {

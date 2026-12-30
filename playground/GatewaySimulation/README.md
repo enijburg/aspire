@@ -130,3 +130,13 @@ The backend echoes the original body for assertions; malformed/schema-invalid
 or oversized bodies are rejected before forwarding. Tests also cover detect
 mode, outbound rejection, safe static content-type mapping and local schema
 references without network access.
+
+
+### Operation-specific policy qualification
+
+The playground registers GET and POST /api/test and PUT /api/synthetic/{reference}.
+The PUT operation inherits the global identity/JWT/quota policy, validates its
+own JSON body, maps the matched synthetic reference into a backend header and
+rewrites to the fictional backend endpoint. Tests assert valid/invalid content,
+unmatched methods, original matched parameters, and error-stage execution.
+The original validation scenario remains available for compatibility.

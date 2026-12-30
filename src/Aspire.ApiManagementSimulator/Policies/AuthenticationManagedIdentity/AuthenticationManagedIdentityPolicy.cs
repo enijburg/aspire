@@ -37,14 +37,14 @@ internal static class AuthenticationManagedIdentityPolicy
         };
     }
 
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element, PolicyExpressions expressions, bool configured)
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element, PolicyExpressions expressions, bool configured)
     {
         var evaluate = CompileToken(element, expressions, configured);
         return http =>
         {
             if (evaluate(PolicyContext.Get(http)) is { } token)
                 http.Request.Headers.Authorization = token;
-            return Task.FromResult(true);
+            return Task.FromResult(PolicyOutcome.Continue);
         };
     }
 }

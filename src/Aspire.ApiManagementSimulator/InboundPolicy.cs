@@ -6,14 +6,12 @@ using static Aspire.ApiManagementSimulator.PolicySyntax;
 
 namespace Aspire.ApiManagementSimulator;
 
-// Compiles the supported APIM document once. Each stage and nested choose branch
-// uses the same ordered policy pipeline and request-scoped context.
+// Compiles global and operation policy documents once. Slices own policy logic;
+// the document owns scope composition, stage ordering and response finalization.
 internal sealed class InboundPolicy
 {
-    private readonly Dictionary<string, PolicyPipeline> _pipelines = new(StringComparer.Ordinal)
-    {
-        ["inbound"] = new(), ["backend"] = new(), ["outbound"] = new(), ["on-error"] = new()
-    };
+    private static readonly string[] Sections = ["inbound", "backend", "outbound", "on-error"];
+    private readonly Dictionary<string, PolicyPipeline> _pipelines = NewScope();
     private readonly HashSet<string> _validatedTokenVariables = new(StringComparer.Ordinal);
     private readonly TimeProvider _clock;
     private readonly string? _signingKeyFile;
@@ -21,7 +19,7 @@ internal sealed class InboundPolicy
     private readonly PolicyExpressions _expressions;
     private readonly PolicySchemaRegistry _schemas;
     private readonly PolicyServices? _services;
-    private bool _requiresRequestBody;
+    private readonly PolicyOperationResolver _operations = new();
     private int _policyCount;
 
     private InboundPolicy(TimeProvider clock, string? signingKeyFile, GatewayOptions options, PolicyServices? services)
@@ -36,51 +34,118 @@ internal sealed class InboundPolicy
 
     public string? BackendAddress { get; private set; }
 
+    private static Dictionary<string, PolicyPipeline> NewScope() =>
+        Sections.ToDictionary(section => section, _ => new PolicyPipeline(), StringComparer.Ordinal);
+
     public static InboundPolicy Load(string? path, string? protectedHeader, TimeProvider? clock = null,
         string? signingKeyFile = null, GatewayOptions? options = null, PolicyServices? services = null)
     {
-        var policy = new InboundPolicy(clock ?? TimeProvider.System, signingKeyFile, options ?? new(), services);
-        if (string.IsNullOrWhiteSpace(path)) return policy;
-        using var reader = XmlReader.Create(path, new XmlReaderSettings
+        options ??= new();
+        var policy = new InboundPolicy(clock ?? TimeProvider.System, signingKeyFile, options, services);
+        policy.CompileScope(path, policy._pipelines, protectedHeader, parent: null, inheritedTokens: []);
+        var inheritedTokens = policy._validatedTokenVariables.ToArray();
+        foreach (var (id, operation) in options.PolicyOperations)
         {
-            DtdProcessing = DtdProcessing.Prohibit,
-            XmlResolver = null,
-            MaxCharactersInDocument = 64 * 1024
-        });
-        var root = XDocument.Load(reader).Root;
-        if (root is null || root.Name != "policies" || root.HasAttributes || HasNonWhitespaceText(root))
-            throw new InvalidOperationException("Expected a policies XML root.");
-        if (root.Descendants().Any(element => element.Ancestors().Take(25).Count() > 24))
-            throw new InvalidOperationException("Policy nesting limit exceeded.");
-
-        var sections = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var section in root.Elements())
-        {
-            if (section.Name.Namespace != XNamespace.None || section.HasAttributes || HasNonWhitespaceText(section) ||
-                !sections.Add(section.Name.LocalName) || !policy._pipelines.TryGetValue(section.Name.LocalName, out var pipeline))
-                throw new InvalidOperationException("Unsupported or duplicate policy section.");
-            policy.Compile(section.Elements(), section.Name.LocalName, pipeline, protectedHeader, nested: false);
+            var scope = NewScope();
+            policy._validatedTokenVariables.Clear();
+            policy.CompileScope(operation.PolicyFile, scope, protectedHeader, policy._pipelines, inheritedTokens);
+            policy._operations.Add(id, operation, scope, options.RoutePrefix);
         }
-        // Conservative capture when a policy validates or reads the request body or uses copy mode.
-        policy._requiresRequestBody |= policy._expressions.UsesBody || root.Descendants()
-            .Any(element => (string?)element.Attribute("mode") == "copy");
         return policy;
     }
 
+    private void CompileScope(string? path, Dictionary<string, PolicyPipeline> scope, string? protectedHeader,
+        IReadOnlyDictionary<string, PolicyPipeline>? parent, string[] inheritedTokens)
+    {
+        var declared = new Dictionary<string, XElement>(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            using var reader = XmlReader.Create(path, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = 64 * 1024
+            });
+            var root = XDocument.Load(reader).Root;
+            if (root is null || root.Name != "policies" || root.HasAttributes || HasNonWhitespaceText(root))
+                throw new InvalidOperationException("Expected a policies XML root.");
+            if (root.Descendants().Any(element => element.Ancestors().Take(25).Count() > 24))
+                throw new InvalidOperationException("Policy nesting limit exceeded.");
+            foreach (var section in root.Elements())
+                if (section.Name.Namespace != XNamespace.None || section.HasAttributes || HasNonWhitespaceText(section) ||
+                    !scope.ContainsKey(section.Name.LocalName) || !declared.TryAdd(section.Name.LocalName, section))
+                    throw new InvalidOperationException("Unsupported or duplicate policy section.");
+        }
+        _policyCount = 0;
+        foreach (var section in Sections)
+        {
+            if (!declared.TryGetValue(section, out var document))
+            {
+                if (parent is not null)
+                {
+                    scope[section] = parent[section];
+                    if (section == "inbound") _validatedTokenVariables.UnionWith(inheritedTokens);
+                }
+                continue;
+            }
+            // Do not accidentally omit or defer inherited ingress safeguards.
+            if (parent is not null && (section is "inbound" or "backend") && parent[section].Count > 0 &&
+                document.Elements().FirstOrDefault()?.Name != "base")
+                throw new InvalidOperationException("Operation inbound/backend policies must start with base when a parent exists.");
+            var hasBase = false;
+            foreach (var node in document.Elements())
+            {
+                if (node.Name == "base")
+                {
+                    if (hasBase || node.HasAttributes || node.HasElements || !string.IsNullOrWhiteSpace(node.Value))
+                        throw new InvalidOperationException("Invalid or duplicate base policy.");
+                    hasBase = true;
+                    if (parent is not null)
+                    {
+                        var inherited = parent[section];
+                        if (section == "inbound")
+                        {
+                            if (_validatedTokenVariables.Overlaps(inheritedTokens))
+                                throw new InvalidOperationException("Duplicate inherited validated token variable.");
+                            _validatedTokenVariables.UnionWith(inheritedTokens);
+                        }
+                        scope[section].Add("base", inherited.ApplyAsync, mayReadRequestBody: inherited.MayReadRequestBody);
+                    }
+                }
+                else Compile([node], section, scope[section], protectedHeader, nested: false, operation: parent is not null);
+            }
+        }
+    }
+
+    private IReadOnlyDictionary<string, PolicyPipeline>? Resolve(PolicyContext context)
+    {
+        if (!_operations.IsConfigured) return _pipelines;
+        var match = _operations.Resolve(context.Http.Request);
+        if (match is null) return null;
+        context.OperationId = match.Id;
+        context.MatchedParameters = match.Parameters;
+        return match.Pipelines;
+    }
+
+    // Test/standalone inbound execution surface; typed outcomes are used by slices.
     public async Task<bool> ApplyAsync(HttpContext http)
     {
         var context = PolicyContext.Create(http, _settings, _clock, _services);
-        if (_requiresRequestBody) await context.CaptureRequestAsync();
-        return await _pipelines["inbound"].ApplyAsync(http);
+        var scope = Resolve(context);
+        var result = scope is null ? OperationNotFound(context) : await scope["inbound"].ApplyAsync(http);
+        if (result.Flow == PolicyFlow.Reject) await HandleErrorAsync(context, scope ?? _pipelines, result);
+        return result.Flow == PolicyFlow.Continue;
     }
 
-    // Only buffer when a response lifecycle stage exists. The original inbound-only
-    // mode preserves streaming behavior. No proxy response is committed before the
-    // outbound/on-error policies have completed.
+    private static PolicyOutcome OperationNotFound(PolicyContext context) =>
+        PolicyOutcome.Reject(context, 404, "configuration", "OperationNotFound", "No configured operation matched.");
+
     internal async Task ExecuteAsync(HttpContext http, Func<Task> forward)
     {
         var context = PolicyContext.Create(http, _settings, _clock, _services);
-        var bufferResponse = _pipelines["outbound"].Count > 0 || _pipelines["on-error"].Count > 0;
+        var resolved = Resolve(context);
+        var scope = resolved ?? _pipelines;
+        var bufferResponse = scope["outbound"].Count > 0 || scope["on-error"].Count > 0;
         var originalBody = http.Response.Body;
         using var buffer = bufferResponse ? new BoundedPolicyStream() : null;
         if (buffer is not null)
@@ -91,50 +156,47 @@ internal sealed class InboundPolicy
 
         try
         {
+            PolicyOutcome result;
             try
             {
-                if (_requiresRequestBody)
-                {
-                    try { await context.CaptureRequestAsync(); }
-                    catch (PolicyBodyLimitException)
-                    {
-                        http.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-                        return;
-                    }
-                }
-                if (await _pipelines["inbound"].ApplyAsync(http))
+                result = resolved is null ? OperationNotFound(context) : await scope["inbound"].ApplyAsync(http);
+                if (result.Flow == PolicyFlow.Continue)
                 {
                     context.Section = "backend";
-                    if (await _pipelines["backend"].ApplyAsync(http))
+                    result = await scope["backend"].ApplyAsync(http);
+                    if (result.Flow == PolicyFlow.Continue)
                     {
+                        // A possible post-forward body read must not eagerly consume or
+                        // reject an otherwise valid streaming request.
+                        if (scope["outbound"].MayReadRequestBody || scope["on-error"].MayReadRequestBody)
+                            context.PrepareForwardCapture();
                         await forward();
                         if (http.Features.Get<IForwarderErrorFeature>() is { } forwardError)
-                        {
-                            context.LastError = new("forward-request", forwardError.Error.ToString(),
-                                "Backend forwarding failed.", "backend");
-                            if (!http.Response.HasStarted)
-                                await HandleErrorAsync(context, buffer, StatusCodes.Status502BadGateway);
-                        }
+                            result = PolicyOutcome.Reject(context, 502, "forward-request", forwardError.Error.ToString(),
+                                "Backend forwarding failed.");
                         else
                         {
                             context.Section = "outbound";
                             if (buffer is not null) context.ResponseBody = new PolicyBody(buffer.ToArray());
-                            await _pipelines["outbound"].ApplyAsync(http);
+                            result = await scope["outbound"].ApplyAsync(http);
                         }
                     }
                 }
-                if (context.PolicyRejectionStatus is { } rejection && context.Section != "on-error")
-                    await HandleErrorAsync(context, buffer, rejection);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException && !http.RequestAborted.IsCancellationRequested)
+            catch (PolicyBodyLimitException)
             {
-                // Transport errors and policy failures are not equivalent to a normal
-                // backend 4xx/5xx response. Never surface exception messages or data.
-                if (http.Response.HasStarted) { http.Abort(); return; }
-                context.LastError ??= new("policy", "ExpressionOrExecutionFailure", "Policy execution failed.", context.Section);
-                await HandleErrorAsync(context, buffer, StatusCodes.Status500InternalServerError);
+                result = PolicyOutcome.Reject(context, 413, "request-body", "BodyLimitExceeded", "Policy body limit exceeded.");
+            }
+            catch (OperationCanceledException) when (!http.RequestAborted.IsCancellationRequested)
+            {
+                result = PolicyOutcome.Reject(context, 502, "policy", "Timeout", "Policy execution timed out.");
+            }
+            catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
+            {
+                result = PolicyOutcome.Reject(context, 500, "policy", "ExpressionOrExecutionFailure", "Policy execution failed.");
             }
 
+            if (result.Flow == PolicyFlow.Reject && !await HandleErrorAsync(context, scope, result)) return;
             if (buffer is not null && !http.RequestAborted.IsCancellationRequested)
             {
                 http.Response.Body = originalBody;
@@ -144,7 +206,6 @@ internal sealed class InboundPolicy
                 }
                 else
                 {
-                    // Preserve genuine backend Content-Length if body was unchanged.
                     if (context.ResponseBodyChanged) http.Response.ContentLength = buffer.Length;
                     buffer.Position = 0;
                     await buffer.CopyToAsync(originalBody, http.RequestAborted);
@@ -153,44 +214,44 @@ internal sealed class InboundPolicy
         }
         finally
         {
+            context.FinishForwardCapture();
             if (buffer is not null) http.Response.Body = originalBody;
         }
     }
 
-    private async Task HandleErrorAsync(PolicyContext context, BoundedPolicyStream? buffer, int status)
+    private static async Task<bool> HandleErrorAsync(PolicyContext context, IReadOnlyDictionary<string, PolicyPipeline> scope,
+        PolicyOutcome failure)
     {
         var http = context.Http;
-        http.Response.Clear();
-        if (buffer is not null) { buffer.SetLength(0); buffer.Position = 0; }
-        context.ResponseBody = null;
-        context.ResponseBodyChanged = true;
-        http.Response.StatusCode = status;
+        if (http.Response.HasStarted) { http.Abort(); return false; }
+        await context.ApplyRejectionAsync(failure);
         context.Section = "on-error";
-        try
+        var result = await scope["on-error"].ApplyAsync(http);
+        if (result.Flow == PolicyFlow.Reject)
         {
-            await _pipelines["on-error"].ApplyAsync(http);
+            if (http.Response.HasStarted) { http.Abort(); return false; }
+            // Never recurse or let a failed error handler replace the original
+            // authentication/throttling response or its required headers.
+            await context.ApplyRejectionAsync(result.Error is { Source: "validate-content", Reason: not ("PolicyExecutionFailure" or "BodyLimitExceeded") }
+                ? result : failure);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException && !http.RequestAborted.IsCancellationRequested)
-        {
-            // Do not recursively execute on-error.
-            if (http.Response.HasStarted) { http.Abort(); return; }
-            http.Response.Clear();
-            if (buffer is not null) { buffer.SetLength(0); buffer.Position = 0; }
-            http.Response.StatusCode = StatusCodes.Status500InternalServerError;
-        }
+        if (http.Response.StatusCode == failure.Status && failure.Headers is { } requiredHeaders)
+            foreach (var (name, value) in requiredHeaders)
+                if (!http.Response.Headers.ContainsKey(name)) http.Response.Headers[name] = value;
+        return true;
     }
 
     private void Compile(IEnumerable<XElement> nodes, string section, PolicyPipeline pipeline,
-        string? protectedHeader, bool nested)
+        string? protectedHeader, bool nested, bool operation)
     {
         foreach (var element in nodes)
         {
-            if (!nested && element.Name == "base" && !element.HasAttributes && !element.HasElements &&
-                string.IsNullOrWhiteSpace(element.Value)) continue;
             if (++_policyCount > 256 || element.Name.Namespace != XNamespace.None ||
                 element.Name.LocalName != "set-body" && HasNonWhitespaceText(element))
                 throw new InvalidOperationException("Unsupported policy content or policy limit exceeded.");
             var response = section is "outbound" or "on-error";
+            void Add(string name, Func<HttpContext, Task<PolicyOutcome>> execute, bool mayReadRequestBody = false) =>
+                pipeline.Add(name, execute, _expressions.TakeRequestBodyRequirement(), mayReadRequestBody);
             switch (element.Name.LocalName)
             {
                 case "validate-jwt" when section == "inbound":
@@ -198,63 +259,65 @@ internal sealed class InboundPolicy
                     var jwt = ValidateJwtPolicy.Parse(element, _signingKeyFile);
                     if (jwt.VariableName is { } variable && !_validatedTokenVariables.Add(variable))
                         throw new InvalidOperationException("Duplicate validated token variable.");
-                    pipeline.Add("validate-jwt", jwt.ApplyAsync);
+                    Add("validate-jwt", jwt.ApplyAsync);
                     break;
                 }
                 case "rate-limit-by-key" when section == "inbound":
                 {
                     var limit = RateLimitByKeyPolicy.Parse(element, protectedHeader, _validatedTokenVariables, _clock);
-                    pipeline.Add("rate-limit-by-key", limit.ApplyAsync);
+                    Add("rate-limit-by-key", limit.ApplyAsync);
                     break;
                 }
                 case "validate-content" when section != "backend":
-                    if (!response) _requiresRequestBody = true;
-                    pipeline.Add("validate-content", ValidateContentPolicy.Compile(element, _schemas, response));
+                    Add("validate-content", ValidateContentPolicy.Compile(element, _schemas, response));
                     break;
                 case "check-header" when !response:
-                    pipeline.Add("check-header", CheckHeaderPolicy.Compile(element));
+                    Add("check-header", CheckHeaderPolicy.Compile(element));
                     break;
                 case "set-header":
-                    pipeline.Add("set-header", SetHeaderPolicy.Compile(element, protectedHeader, _expressions, response));
+                    Add("set-header", SetHeaderPolicy.Compile(element, protectedHeader, _expressions, response));
                     break;
-                case "set-backend-service" when section == "inbound" && !nested:
+                case "set-backend-service" when section == "inbound" && !nested && !operation:
                     if (BackendAddress is not null || pipeline.Count != 0)
                         throw new InvalidOperationException("Declare one static backend before other inbound policies.");
                     BackendAddress = SetBackendServicePolicy.Parse(element);
                     break;
                 case "rewrite-uri" when !response:
-                    pipeline.Add("rewrite-uri", RewriteUriPolicy.Compile(element));
+                    Add("rewrite-uri", RewriteUriPolicy.Compile(element));
                     break;
                 case "return-response":
-                    pipeline.Add("return-response", ReturnResponsePolicy.Compile(element, _expressions));
+                    Add("return-response", ReturnResponsePolicy.Compile(element, _expressions, protectedHeader));
                     break;
                 case "set-variable":
-                    pipeline.Add("set-variable", SetVariablePolicy.Compile(element, _expressions));
+                    Add("set-variable", SetVariablePolicy.Compile(element, _expressions));
                     break;
                 case "choose":
-                    pipeline.Add("choose", ChoosePolicy.Compile(element, _expressions, children =>
+                {
+                    var choose = ChoosePolicy.Compile(element, _expressions, children =>
                     {
                         var branch = new PolicyPipeline();
-                        Compile(children, section, branch, protectedHeader, nested: true);
+                        Compile(children, section, branch, protectedHeader, nested: true, operation);
                         return branch;
-                    }));
+                    }, out var mayRead);
+                    Add("choose", choose, mayRead);
                     break;
+                }
                 case "set-body":
-                    pipeline.Add("set-body", SetBodyPolicy.Compile(element, _expressions, response));
+                    Add("set-body", SetBodyPolicy.Compile(element, _expressions, response));
                     break;
                 case "set-status" when response:
-                    pipeline.Add("set-status", SetStatusPolicy.Compile(element));
+                    Add("set-status", SetStatusPolicy.Compile(element));
                     break;
                 case "send-request":
-                    pipeline.Add("send-request", SendRequestPolicy.Compile(element, _expressions, protectedHeader,
+                    Add("send-request", SendRequestPolicy.Compile(element, _expressions, protectedHeader,
                         _services?.HasDestinations == true, _services?.HasIdentity == true, oneWay: false));
                     break;
                 case "send-one-way-request":
-                    pipeline.Add("send-one-way-request", SendOneWayRequestPolicy.Compile(element, _expressions, protectedHeader,
+                    Add("send-one-way-request", SendOneWayRequestPolicy.Compile(element, _expressions, protectedHeader,
                         _services?.HasDestinations == true, _services?.HasIdentity == true));
                     break;
                 case "authentication-managed-identity" when !response:
-                    pipeline.Add("authentication-managed-identity", AuthenticationManagedIdentityPolicy.Compile(element,
+                    Add("authentication-managed-identity", AuthenticationManagedIdentityPolicy.Compile(element,
                         _expressions, _services?.HasIdentity == true));
                     break;
                 default:

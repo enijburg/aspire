@@ -29,7 +29,7 @@ internal sealed class ValidateContentPolicy
         _maxSize = maxSize; _response = response;
     }
 
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element, PolicySchemaRegistry schemas, bool response)
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element, PolicySchemaRegistry schemas, bool response)
     {
         Attributes(element, "unspecified-content-type-action", "max-size", "size-exceeded-action", "errors-variable-name");
         var unspecified = ParseAction(Required(element, "unspecified-content-type-action"));
@@ -89,18 +89,19 @@ internal sealed class ValidateContentPolicy
             unspecified, sizeExceeded, maxSize, response).ApplyAsync;
     }
 
-    private Task<bool> ApplyAsync(HttpContext http)
+    private async Task<PolicyOutcome> ApplyAsync(HttpContext http)
     {
         var context = PolicyContext.Get(http);
         var errors = new JsonArray();
         if (_variable is not null) context.AssignVariable(_variable, errors);
         var headers = _response ? http.Response.Headers : http.Request.Headers;
-        var body = _response ? context.ResponseBody : context.RequestBody;
         var contentLength = _response ? http.Response.ContentLength : http.Request.ContentLength;
-
-        if ((contentLength > _maxSize || body?.Bytes.Length > _maxSize) &&
-            !Report(context, errors, "SizeExceeded", _sizeExceeded))
-            return Task.FromResult(false);
+        var declaredExceeded = contentLength > _maxSize;
+        if (declaredExceeded)
+        {
+            var result = Report(context, errors, "SizeExceeded", _sizeExceeded);
+            if (result.Flow == PolicyFlow.Reject) return result;
+        }
 
         var header = headers.ContentType.ToString();
         var parsed = MediaTypeHeaderValue.TryParse(header, out var mediaType);
@@ -110,59 +111,54 @@ internal sealed class ValidateContentPolicy
             type = mapped;
         else if (string.IsNullOrWhiteSpace(header)) type = _missingType ?? _anyType;
         else type = _anyType ?? originalType;
-        if (type is null || !_rules.TryGetValue(type, out var rule))
-            return Task.FromResult(Report(context, errors, "UnspecifiedContentType", _unspecified));
-        if (rule.Action == ActionKind.Ignore) return Task.FromResult(true);
+        var rule = type is not null && _rules.TryGetValue(type, out var matched) ? matched : null;
+
+        // Only a reached policy captures the request, and only if size or schema validation needs it.
+        if (!_response && (_sizeExceeded != ActionKind.Ignore || rule is { Action: not ActionKind.Ignore }))
+            await context.CaptureRequestAsync();
+        var body = _response ? context.ResponseBody : context.RequestBody;
+        if (!declaredExceeded && body?.Bytes.Length > _maxSize)
+        {
+            var result = Report(context, errors, "SizeExceeded", _sizeExceeded);
+            if (result.Flow == PolicyFlow.Reject) return result;
+        }
+        if (rule is null) return Report(context, errors, "UnspecifiedContentType", _unspecified);
+        if (rule.Action == ActionKind.Ignore) return PolicyOutcome.Continue;
 
         if (headers.TryGetValue("Content-Encoding", out var encoding) &&
             !string.Equals(encoding.ToString(), "identity", StringComparison.OrdinalIgnoreCase) ||
             mediaType?.CharSet is { } charset &&
             !string.Equals(charset.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase))
-            return Task.FromResult(Report(context, errors, "UnsupportedEncoding", rule.Action));
+            return Report(context, errors, "UnsupportedEncoding", rule.Action);
 
         if (body is null || body.Bytes.Length == 0)
-            return Task.FromResult(Report(context, errors, "InvalidJson", rule.Action));
-
+            return Report(context, errors, "InvalidJson", rule.Action);
         try
         {
             using var document = JsonDocument.Parse(body.Bytes);
             if (PolicySchemaRegistry.HasDuplicateProperties(document.RootElement))
-                return Task.FromResult(Report(context, errors, "DuplicateJsonProperty", rule.Action));
+                return Report(context, errors, "DuplicateJsonProperty", rule.Action);
             if (!rule.Schema!.Evaluate(document.RootElement).IsValid)
-                return Task.FromResult(Report(context, errors, "SchemaMismatch", rule.Action));
+                return Report(context, errors, "SchemaMismatch", rule.Action);
         }
         catch (JsonException)
         {
-            return Task.FromResult(Report(context, errors, "InvalidJson", rule.Action));
+            return Report(context, errors, "InvalidJson", rule.Action);
         }
-        return Task.FromResult(true);
+        return PolicyOutcome.Continue;
     }
 
-    private bool Report(PolicyContext context, JsonArray errors, string reason, ActionKind action)
+    private PolicyOutcome Report(PolicyContext context, JsonArray errors, string reason, ActionKind action)
     {
-        if (action == ActionKind.Ignore) return true;
+        if (action == ActionKind.Ignore) return PolicyOutcome.Continue;
         var actionName = action == ActionKind.Prevent ? "prevent" : "detect";
         errors.Add(new JsonObject { ["ValidationRule"] = reason, ["Action"] = actionName,
             ["Type"] = _response ? "ResponseBody" : "RequestBody" });
-        // Do not emit schema IDs, property paths, validation library messages or payload data.
         Violations.Add(1, new KeyValuePair<string, object?>("apim.validation.reason", reason),
             new KeyValuePair<string, object?>("apim.validation.action", actionName),
             new KeyValuePair<string, object?>("apim.policy.section", context.Section));
-        if (action == ActionKind.Detect) return true;
-
-        var http = context.Http;
-        context.LastError ??= new("validate-content", reason, "Content validation failed.", context.Section);
-        context.PolicyRejectionStatus = _response ? StatusCodes.Status502BadGateway : StatusCodes.Status400BadRequest;
-        http.Response.Clear();
-        if (context.ResponseIsBuffered)
-        {
-            http.Response.Body.SetLength(0);
-            http.Response.Body.Position = 0;
-        }
-        context.ResponseBodyChanged = true;
-        context.ResponseBody = null;
-        http.Response.StatusCode = context.PolicyRejectionStatus.Value;
-        return false;
+        return action == ActionKind.Detect ? PolicyOutcome.Continue :
+            PolicyOutcome.Reject(context, _response ? 502 : 400, "validate-content", reason, "Content validation failed.");
     }
 
     private static string? OptionalMediaType(XElement element, string name) =>

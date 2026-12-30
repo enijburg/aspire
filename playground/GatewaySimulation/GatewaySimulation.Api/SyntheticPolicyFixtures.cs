@@ -50,12 +50,13 @@ internal static class SyntheticPolicyFixtures
         }
         else
         {
-            app.MapPost("/synthetic/validate", async (HttpContext http) =>
+            app.MapMethods("/synthetic/validate", ["POST", "PUT"], async (HttpContext http) =>
             {
                 if (!SyntheticKey.IsValid(http.Request.Headers["X-Backend-Key"].ToString()))
                     return Results.StatusCode(403);
                 using var reader = new StreamReader(http.Request.Body);
-                return Results.Json(new { body = await reader.ReadToEndAsync(http.RequestAborted) });
+                return Results.Json(new { body = await reader.ReadToEndAsync(http.RequestAborted),
+                    reference = http.Request.Headers["X-Synthetic-Operation-Reference"].ToString() });
             });
             app.MapMethods("/exchange", ["GET", "POST"], async (HttpContext http) =>
             {

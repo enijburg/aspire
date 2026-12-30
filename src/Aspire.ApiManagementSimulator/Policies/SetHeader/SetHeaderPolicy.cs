@@ -5,7 +5,7 @@ namespace Aspire.ApiManagementSimulator;
 
 internal static class SetHeaderPolicy
 {
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element, string? protectedHeader,
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element, string? protectedHeader,
         PolicyExpressions expressions, bool response = false)
     {
         Attributes(element, "name", "exists-action");
@@ -22,11 +22,11 @@ internal static class SetHeaderPolicy
                 var value = source(context);
                 if (value is null)
                 {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    return Task.FromResult(false);
+                    return Task.FromResult(PolicyOutcome.Reject(PolicyContext.Get(context), 403,
+                        "set-header", "TrustedIdentityMissing", "Trusted identity mapping failed."));
                 }
                 context.Request.Headers[name] = value;
-                return Task.FromResult(true);
+                return Task.FromResult(PolicyOutcome.Continue);
             };
         }
 
@@ -35,7 +35,7 @@ internal static class SetHeaderPolicy
         {
             var context = PolicyContext.Get(http);
             apply(context, response ? http.Response.Headers : http.Request.Headers);
-            return Task.FromResult(true);
+            return Task.FromResult(PolicyOutcome.Continue);
         };
     }
 
@@ -53,13 +53,12 @@ internal static class SetHeaderPolicy
 
         var dynamic = rawValues.Any(value => value.TrimStart().StartsWith("@(", StringComparison.Ordinal) ||
             value.TrimStart().StartsWith("@{", StringComparison.Ordinal));
-        if (dynamic && (action != "override" || rawValues.Length != 1 ||
-            rawValues.Any(value => value.Contains("context.Request.Headers", StringComparison.Ordinal))))
-            throw new InvalidOperationException("Dynamic headers require one override value; direct request identity reads require trusted mapping.");
+        if (dynamic && (action != "override" || rawValues.Length != 1))
+            throw new InvalidOperationException("Dynamic headers require one override value.");
         if (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) &&
             (action is "append" or "skip" || rawValues.Length > 1))
             throw new InvalidOperationException("Authorization must be replaced or removed, never appended.");
-        var values = rawValues.Select(expressions.Text).ToArray();
+        var values = rawValues.Select(value => expressions.Text(value, forbidRequestHeaderReads: true)).ToArray();
         return (context, headers) =>
         {
             if (action == "skip" && headers.ContainsKey(name)) return;

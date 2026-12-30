@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.AspNetCore.Routing;
 
 namespace Aspire.ApiManagementSimulator;
 
@@ -16,13 +17,19 @@ internal sealed class PolicyContext
     internal PolicyServices? Services { get; }
     internal Dictionary<string, object?> Variables { get; } = new(StringComparer.Ordinal);
     internal string OriginalUrl { get; }
+    internal string OriginalPath { get; }
+    internal IQueryCollection OriginalQuery { get; }
+    internal RouteValueDictionary MatchedParameters { get; set; }
+    internal string? OperationId { get; set; }
+    private bool _requestCaptured;
+    private bool _captureFailed;
+    private PolicyRequestCaptureStream? _forwardCapture;
     internal Guid RequestId { get; } = Guid.NewGuid();
     internal DateTime Timestamp { get; }
     internal TimeSpan Elapsed => Clock.GetElapsedTime(_started);
     internal PolicyBody? RequestBody { get; set; }
     internal PolicyBody? ResponseBody { get; set; }
     internal PolicyError? LastError { get; set; }
-    internal int? PolicyRejectionStatus { get; set; }
     internal string Section { get; set; } = "inbound";
     internal bool RequestBodyChanged { get; set; }
     internal bool ResponseBodyChanged { get; set; }
@@ -35,6 +42,9 @@ internal sealed class PolicyContext
         Clock = clock;
         Services = services;
         OriginalUrl = http.Request.GetEncodedUrl();
+        OriginalPath = http.Request.Path.Value ?? "";
+        OriginalQuery = new QueryCollection(http.Request.Query.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase));
+        MatchedParameters = new RouteValueDictionary(http.Request.RouteValues);
         Timestamp = clock.GetUtcNow().UtcDateTime;
         _started = clock.GetTimestamp();
     }
@@ -52,19 +62,52 @@ internal sealed class PolicyContext
 
     internal async Task CaptureRequestAsync()
     {
+        if (_requestCaptured) return;
+        if (_captureFailed) throw new PolicyBodyLimitException();
         var request = Http.Request;
-        if (request.ContentLength > PolicySettings.MaxBodyBytes)
-            throw new PolicyBodyLimitException();
-        request.EnableBuffering(bufferThreshold: 32 * 1024);
-        var data = await PolicyBody.ReadAsync(request.Body, Http.RequestAborted);
-        request.Body.Position = 0;
-        RequestBody = data.Length == 0 ? null : new PolicyBody(data);
+        try
+        {
+            if (request.ContentLength > PolicySettings.MaxBodyBytes)
+                throw new PolicyBodyLimitException();
+            byte[] data;
+            if (_forwardCapture is not null)
+                data = await _forwardCapture.SnapshotAsync(Http.RequestAborted);
+            else
+            {
+                request.EnableBuffering(bufferThreshold: 32 * 1024);
+                data = await PolicyBody.ReadAsync(request.Body, Http.RequestAborted);
+                request.Body.Position = 0;
+            }
+            RequestBody = data.Length == 0 ? null : new PolicyBody(data);
+            _requestCaptured = true;
+        }
+        catch (PolicyBodyLimitException)
+        {
+            _captureFailed = true;
+            throw;
+        }
+    }
+
+    internal void PrepareForwardCapture()
+    {
+        if (_requestCaptured || _forwardCapture is not null) return;
+        _forwardCapture = new PolicyRequestCaptureStream(Http.Request.Body, Http.Request.ContentLength);
+        Http.Request.Body = _forwardCapture;
+    }
+
+    internal void FinishForwardCapture()
+    {
+        if (_forwardCapture is null) return;
+        Http.Request.Body = _forwardCapture.Source;
+        _forwardCapture.Dispose();
+        _forwardCapture = null;
     }
 
     internal void SetRequestBody(string value)
     {
         var body = PolicyBody.FromText(value);
         RequestBody = body;
+        _requestCaptured = true;
         RequestBodyChanged = true;
         var stream = new MemoryStream(body.Bytes, writable: false);
         Http.Response.RegisterForDispose(stream);
@@ -90,6 +133,28 @@ internal sealed class PolicyContext
         await Http.Response.Body.WriteAsync(body.Bytes, Http.RequestAborted);
     }
 
+    internal void ResetResponse()
+    {
+        Http.Response.Clear();
+        if (ResponseIsBuffered)
+        {
+            Http.Response.Body.SetLength(0);
+            Http.Response.Body.Position = 0;
+        }
+        ResponseBody = null;
+        ResponseBodyChanged = true;
+    }
+
+    internal async Task ApplyRejectionAsync(PolicyOutcome failure)
+    {
+        LastError ??= failure.Error;
+        ResetResponse();
+        Http.Response.StatusCode = failure.Status;
+        if (failure.Headers is { } headers)
+            foreach (var (name, value) in headers) Http.Response.Headers[name] = value;
+        if (failure.Body is { } body) await SetResponseBodyAsync(body);
+    }
+
     internal void AssignVariable(string name, object? value)
     {
         if (Variables.TryGetValue(name, out var previous) && previous is ValidatedPolicyJwt)
@@ -98,6 +163,7 @@ internal sealed class PolicyContext
     }
 
     internal string? Metadata(string name) =>
+        name == "Operation" && OperationId is not null ? OperationId :
         Settings.Options.PolicyMetadata.TryGetValue(name, out var value) ? value : null;
 }
 

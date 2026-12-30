@@ -12,7 +12,7 @@ internal static class SetBodyPolicy
         return expressions.Text(element.Value);
     }
 
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element, PolicyExpressions expressions, bool response)
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element, PolicyExpressions expressions, bool response)
     {
         var evaluate = CompileText(element, expressions);
         return async http =>
@@ -21,7 +21,7 @@ internal static class SetBodyPolicy
             var value = evaluate(context);
             if (response) await context.SetResponseBodyAsync(value);
             else context.SetRequestBody(value);
-            return true;
+            return PolicyOutcome.Continue;
         };
     }
 }

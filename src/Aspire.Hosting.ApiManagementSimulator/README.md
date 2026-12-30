@@ -262,16 +262,52 @@ Variables are isolated per request, including typed secondary responses and
 validated JWTs that cannot be replaced with scalar values. Request and response
 views expose headers, URL/query, matched route values, method, IP, bodies,
 status, request ID, elapsed time and sanitized last error information. API,
-operation, product and subscription IDs are supplied as static test metadata;
-this is not a subscription registry or operation-template router.
+operation, product and subscription IDs are supplied as static test metadata, except that
+a matched operation supplies its own ID and route parameters. This is not a subscription registry.
 
 Use `preserveContent: true` for As<string> and As<JObject> reads. Request capture
-is conservative when policies use body expressions or copy mode; response
-capture occurs only with nonempty outbound/on-error stages. Body capture and
+is lazy: only a reached body-dependent expression, copy-mode request or content
+validation reads the body. Earlier rejections and unselected branches do not
+read it. Possible post-forward body access uses a bounded capture stream;
+an overflow is reported only if the captured body is actually requested.
+Response capture occurs only with nonempty outbound/on-error stages. Body capture and
 secondary response bodies are limited to 1 MiB. Streaming responses, upgrades,
 trailers, compressed-body decoding and arbitrary JSON/JObject methods are not
 a supported conformance surface. Inbound-only policies without body access
 retain the original streaming forwarding path.
+
+## Operation-scoped policies
+
+```csharp
+apim.WithOperationPolicy("synthetic-update", "PUT",
+    "/api/synthetic/{reference}", "synthetic-operation.xml");
+```
+
+WithOperationPolicy selects the operation by its original HTTP method and path,
+before any rewrite. Literal segments outrank parameters; ambiguous routes fail
+startup. When operations are registered, unmatched requests return 404 without
+executing ingress policies or forwarding. Without registrations, the original
+global-policy behavior remains. Templates support literal segments and
+single-segment named parameters, not wildcards or optional parameters.
+The matched values are available through context.Request.MatchedParameters,
+and context.Operation.Id reflects the selected operation.
+
+A missing operation section inherits the global section; explicit inbound and
+backend sections must begin with base when the parent contains policies. Outbound
+and on-error can explicitly position base or omit it. Inherited policies reuse
+their compiled instances, including rate-limit state. This deliberately
+restricted inheritance protects common ingress controls. Only the global
+configuration chooses the static backend.
+
+A policy rejection (including JWT, required-header, quota and content checks)
+runs on-error once with sanitized LastError. A deliberate return-response
+short-circuits normally and replaces existing response headers and body; protected
+identity-header restrictions still apply. An unsuccessful error handler preserves
+the original rejection and its authentication/rate-limit headers.
+
+Schema pointers are evaluated within the registered document resource; selecting
+or traversing an embedded schema resource with its own identifier or dialect is
+rejected rather than incorrectly resolving relative references.
 
 ## Synthetic secondary requests
 

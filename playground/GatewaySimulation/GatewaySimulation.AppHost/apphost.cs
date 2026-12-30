@@ -75,6 +75,10 @@ var apim = builder.AddApiManagementSimulator("apim", dockerBuildContext: root)
         "synthetic-gateway", "urn:synthetic:collector")
     .WithPolicySchema("synthetic-content", Path.Combine(builder.AppHostDirectory, "synthetic-content.schema.json"))
     .WithPolicyFile(policyPath)
+    .WithOperationPolicy("synthetic-get", "GET", "/api/test")
+    .WithOperationPolicy("synthetic-post", "POST", "/api/test")
+    .WithOperationPolicy("synthetic-put", "PUT", "/api/synthetic/{reference}",
+        Path.Combine(builder.AppHostDirectory, "synthetic-operation.xml"))
     .WaitFor(backend)
     .WaitFor(fixtures);
 

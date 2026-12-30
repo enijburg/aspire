@@ -15,9 +15,23 @@ namespace Aspire.ApiManagementSimulator;
 internal sealed class PolicyExpressions(PolicySettings settings)
 {
     private HashSet<string> _localNames = new(StringComparer.Ordinal);
-    internal bool UsesBody { get; private set; }
+    private bool _requiresRequestBody;
+    internal bool TakeRequestBodyRequirement()
+    {
+        var result = _requiresRequestBody;
+        _requiresRequestBody = false;
+        return result;
+    }
 
-    internal Func<PolicyContext, object?> Compile(string source)
+    private static HashSet<string> MemberNames(SyntaxNode syntax) => syntax.DescendantNodesAndSelf()
+        .Select(node => node switch
+        {
+            MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
+            MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText,
+            _ => null
+        }).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+    internal Func<PolicyContext, object?> Compile(string source, bool forbidRequestHeaderReads = false)
     {
         if (source.Length > 16 * 1024) throw Unsupported();
         var trimmed = source.Trim();
@@ -32,6 +46,10 @@ internal sealed class PolicyExpressions(PolicySettings settings)
         if (syntax.ContainsDiagnostics || syntax.DescendantNodesAndSelf().Take(1025).Count() > 1024 ||
             syntax.DescendantNodes().Any(node => node.Ancestors().Take(65).Count() > 64))
             throw Unsupported();
+        var members = MemberNames(syntax);
+        if (members.Contains("Request") && members.Contains("Body")) _requiresRequestBody = true;
+        if (forbidRequestHeaderReads && members.Contains("Request") && members.Contains("Headers"))
+            throw new InvalidOperationException("Direct request header reads require trusted identity mapping.");
         _localNames = syntax.DescendantNodes().OfType<VariableDeclaratorSyntax>()
             .Select(variable => variable.Identifier.ValueText).ToHashSet(StringComparer.Ordinal);
         if (syntax is ExpressionSyntax expression)
@@ -51,9 +69,9 @@ internal sealed class PolicyExpressions(PolicySettings settings)
         throw Unsupported();
     }
 
-    internal Func<PolicyContext, string> Text(string source)
+    internal Func<PolicyContext, string> Text(string source, bool forbidRequestHeaderReads = false)
     {
-        var evaluate = Compile(source);
+        var evaluate = Compile(source, forbidRequestHeaderReads);
         return context => AsString(evaluate(context));
     }
 
@@ -383,10 +401,9 @@ internal sealed class PolicyExpressions(PolicySettings settings)
 
     private void ValidateMember(string name)
     {
-        if (name == "Body") UsesBody = true;
         if (name is not ("Request" or "Response" or "Variables" or "Product" or "Api" or "Operation" or "Subscription" or
             "RequestId" or "Timestamp" or "Elapsed" or "LastError" or "Headers" or "Body" or "Method" or "OriginalUrl" or
-            "Url" or "IpAddress" or "MatchedParameters" or "Query" or "StatusCode" or "Id" or "TotalMilliseconds" or
+            "Url" or "IpAddress" or "MatchedParameters" or "Path" or "Query" or "StatusCode" or "Id" or "TotalMilliseconds" or
             "UtcNow" or "Ordinal" or "OrdinalIgnoreCase" or "Json" or "Formatting" or "Indented" or
             "Source" or "Reason" or "Message" or "Section" or "Claims"))
             throw Unsupported();
@@ -407,16 +424,17 @@ internal sealed class PolicyExpressions(PolicySettings settings)
         (RequestView request, "Headers") => request.Context.Http.Request.Headers,
         (RequestView request, "Body") => request.Context.RequestBody,
         (RequestView request, "Method") => request.Context.Http.Request.Method,
-        (RequestView request, "OriginalUrl") => new PolicyUrl(request.Context.OriginalUrl, request.Context.Http.Request.Query),
-        (RequestView request, "Url") => new PolicyUrl(request.Context.Http.Request.GetDisplayUrl(), request.Context.Http.Request.Query),
+        (RequestView request, "OriginalUrl") => new PolicyUrl(request.Context.OriginalUrl, request.Context.OriginalQuery, request.Context.OriginalPath),
+        (RequestView request, "Url") => new PolicyUrl(request.Context.Http.Request.GetDisplayUrl(), request.Context.Http.Request.Query, request.Context.Http.Request.Path.Value ?? ""),
         (RequestView request, "IpAddress") => request.Context.Http.Connection.RemoteIpAddress?.ToString(),
-        (RequestView request, "MatchedParameters") => request.Context.Http.Request.RouteValues,
+        (RequestView request, "MatchedParameters") => request.Context.MatchedParameters,
         (ResponseView response, "Body") => response.Context.ResponseBody,
         (ResponseView response, "Headers") => response.Context.Http.Response.Headers,
         (ResponseView response, "StatusCode") => response.Context.Http.Response.StatusCode,
         (PolicyHttpResponse response, "Body") => response.Body,
         (PolicyHttpResponse response, "StatusCode") => response.StatusCode,
         (PolicyUrl url, "Query") => url.Query,
+        (PolicyUrl url, "Path") => url.Path,
         (Metadata metadata, "Id") => metadata.Id,
         (TimeSpan time, "TotalMilliseconds") => time.TotalMilliseconds,
         (StaticType.DateTime, "UtcNow") => frame.Context.Clock.GetUtcNow().UtcDateTime,
@@ -507,7 +525,7 @@ internal sealed class PolicyExpressions(PolicySettings settings)
     private sealed record RequestView(PolicyContext Context);
     private sealed record ResponseView(PolicyContext Context);
     private sealed record Metadata(string Id);
-    private sealed record PolicyUrl(string Text, IQueryCollection Query);
+    private sealed record PolicyUrl(string Text, IQueryCollection Query, string Path);
     private sealed record JsonProperty(string Name, JsonNode? Value);
     private enum StaticType { String, DateTime, Comparison, Newtonsoft, Json, Formatting, Indented }
 }

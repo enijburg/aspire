@@ -5,7 +5,7 @@ namespace Aspire.ApiManagementSimulator;
 
 internal static class SetVariablePolicy
 {
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element, PolicyExpressions expressions)
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element, PolicyExpressions expressions)
     {
         Attributes(element, "name", "value");
         Empty(element);
@@ -23,7 +23,7 @@ internal static class SetVariablePolicy
             if (context.Variables.TryGetValue(name, out var previous) && previous is PolicyHttpResponse)
                 throw new InvalidOperationException("Response variables cannot be overwritten by set-variable.");
             context.AssignVariable(name, result);
-            return Task.FromResult(true);
+            return Task.FromResult(PolicyOutcome.Continue);
         };
     }
 }

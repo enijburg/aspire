@@ -29,6 +29,8 @@ public sealed class GatewayOptions
     public string? AllowedSyntheticKeys { get; set; }
     /// <summary>Optional supported policy XML file.</summary>
     public string? PolicyFile { get; set; }
+    /// <summary>Optional explicit method/path operations with inherited or local policy files.</summary>
+    public Dictionary<string, PolicyOperationOptions> PolicyOperations { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Optional mounted Base64 signing key file resolved by an explicit JWT policy named value.</summary>
     public string? JwtSigningKeyFile { get; set; }
     /// <summary>Nonsecret policy named values.</summary>
@@ -63,4 +65,16 @@ public sealed class GatewayOptions
     public string RoutePrefix { get; set; } = "/";
     /// <summary>Backend activity timeout, in seconds.</summary>
     public int BackendTimeoutSeconds { get; set; } = 30;
+}
+
+
+/// <summary>Method, path template and optional local policy XML for a simulator operation.</summary>
+public sealed class PolicyOperationOptions
+{
+    /// <summary>The HTTP method of the operation.</summary>
+    public string Method { get; set; } = "";
+    /// <summary>Absolute request path with optional single-segment named parameters.</summary>
+    public string Path { get; set; } = "";
+    /// <summary>Read-only policy XML file; omitted sections inherit the global policy.</summary>
+    public string? PolicyFile { get; set; }
 }

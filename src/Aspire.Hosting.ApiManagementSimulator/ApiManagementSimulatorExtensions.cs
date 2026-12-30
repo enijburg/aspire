@@ -194,6 +194,20 @@ public static class ApiManagementSimulatorExtensions
         return name;
     }
 
+    /// <summary>Registers a method/path operation, optionally with a local policy XML file.
+    /// Once operations are registered, unmatched method/path combinations are rejected.</summary>
+    public static IResourceBuilder<ApiManagementSimulatorResource> WithOperationPolicy(
+        this IResourceBuilder<ApiManagementSimulatorResource> resource, string operationId, string method,
+        string pathTemplate, string? policyFile = null)
+    {
+        var id = ConfigurationName(operationId);
+        var prefix = "PolicyOperations__" + id + "__";
+        resource.WithEnvironment("Gateway__" + prefix + "Method", method)
+            .WithEnvironment("Gateway__" + prefix + "Path", pathTemplate);
+        return policyFile is null ? resource :
+            GatewaySimulatorHosting.Mount(resource, policyFile, "/certificates/operation-" + id + ".xml", prefix + "PolicyFile");
+    }
+
     /// <summary>Loads a supported API policy XML file.</summary>
     public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyFile(
         this IResourceBuilder<ApiManagementSimulatorResource> resource, string path) =>

@@ -202,10 +202,11 @@ internal sealed class ValidateJwtPolicy
             Literal((string?)element.Attribute("failed-validation-error-message") ?? "Unauthorized"), variable);
     }
 
-    internal async Task<bool> ApplyAsync(HttpContext context)
+    internal Task<PolicyOutcome> ApplyAsync(HttpContext context)
     {
         // Do not accept duplicate token headers or read unvalidated claims.
         var values = context.Request.Headers[_header];
+        var reason = values.Count == 0 ? "TokenNotPresent" : "JwtInvalid";
         if (values.Count == 1 && values[0] is { } raw)
         {
             var token = raw;
@@ -238,12 +239,19 @@ internal sealed class ValidateJwtPolicy
                             ((Dictionary<string, ClaimsPrincipal>)stored!)[variable] = principal;
                             PolicyContext.Get(context).Variables[variable] = new ValidatedPolicyJwt(principal);
                         }
-                        return true;
+                        return Task.FromResult(PolicyOutcome.Continue);
                     }
                 }
-                catch (SecurityTokenException)
+                catch (SecurityTokenException exception)
                 {
-                    // Do not expose token contents, credentials or validation exceptions.
+                    reason = exception switch
+                    {
+                        SecurityTokenExpiredException => "TokenExpired",
+                        SecurityTokenInvalidAudienceException => "TokenAudienceNotAllowed",
+                        SecurityTokenInvalidIssuerException => "TokenIssuerNotAllowed",
+                        SecurityTokenInvalidSignatureException => "TokenSignatureInvalid",
+                        _ => "JwtInvalid"
+                    };
                 }
                 catch (ArgumentException)
                 {
@@ -251,13 +259,11 @@ internal sealed class ValidateJwtPolicy
                 }
             }
         }
-        context.Response.StatusCode = _status;
-        if (_status == StatusCodes.Status401Unauthorized)
-        {
-            context.Response.Headers.WWWAuthenticate = "Bearer";
-        }
-        await context.Response.WriteAsync(_message, context.RequestAborted);
-        return false;
+        var headers = _status == StatusCodes.Status401Unauthorized
+            ? new Dictionary<string, Microsoft.Extensions.Primitives.StringValues> { ["WWW-Authenticate"] = "Bearer" }
+            : null;
+        return Task.FromResult(PolicyOutcome.Reject(PolicyContext.Get(context), _status, "validate-jwt", reason,
+            "JWT validation failed.", _message, headers));
     }
 
     internal static string? ReadValidatedClaim(HttpContext context, string variable, string claim)

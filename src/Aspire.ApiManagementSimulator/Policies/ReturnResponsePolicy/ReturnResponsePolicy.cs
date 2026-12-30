@@ -5,7 +5,7 @@ namespace Aspire.ApiManagementSimulator;
 
 internal static class ReturnResponsePolicy
 {
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element, PolicyExpressions expressions)
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element, PolicyExpressions expressions, string? protectedHeader)
     {
         Attributes(element);
         var status = element.Elements("set-status").ToArray();
@@ -16,16 +16,17 @@ internal static class ReturnResponsePolicy
         var setStatus = status.Length == 0 ? null : SetStatusPolicy.Compile(status[0]);
         var setBody = body.Length == 0 ? null : SetBodyPolicy.Compile(body[0], expressions, response: true);
         var headers = element.Elements("set-header").Select(child =>
-            SetHeaderPolicy.Compile(child, null, expressions, response: true)).ToArray();
+            SetHeaderPolicy.Compile(child, protectedHeader, expressions, response: true)).ToArray();
         return async http =>
         {
+            PolicyContext.Get(http).ResetResponse();
             http.Response.StatusCode = StatusCodes.Status200OK;
             if (setStatus is not null) await setStatus(http);
             foreach (var header in headers) await header(http);
             if (setBody is not null) await setBody(http);
             else if (PolicyContext.Get(http).ResponseIsBuffered)
                 await PolicyContext.Get(http).SetResponseBodyAsync("");
-            return false;
+            return PolicyOutcome.Respond;
         };
     }
 }

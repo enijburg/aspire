@@ -156,14 +156,23 @@ internal sealed class PolicySchemaRegistry
         JsonNode? node = document;
         foreach (var token in Uri.UnescapeDataString(pointer[2..]).Split('/'))
         {
+            for (var i = 0; i < token.Length; i++)
+                if (token[i] == '~' && (i + 1 == token.Length || token[++i] is not ('0' or '1')))
+                    throw InvalidSchema();
             var name = token.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
             node = node switch
             {
                 JsonObject obj => obj[name],
-                JsonArray array when int.TryParse(name, out var index) && index >= 0 && index < array.Count => array[index],
+                JsonArray array when name.Length > 0 && (name.Length == 1 || name[0] != '0') &&
+                    int.TryParse(name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                        out var index) && index >= 0 && index < array.Count => array[index],
                 _ => null
             };
             if (node is null) throw InvalidSchema();
+            // The simulator supports a single schema resource. A pointer must never
+            // select or traverse an embedded resource, whose fragment base differs.
+            if (node is JsonObject resource && (resource["$id"] is JsonValue || resource["$schema"] is JsonValue))
+                throw InvalidSchema();
         }
         return node ?? throw InvalidSchema();
     }

@@ -23,7 +23,7 @@ internal sealed class SendRequestPolicy
         _variable = variable; _ignore = ignore; _copy = copy; _oneWay = oneWay; _timeout = timeout;
     }
 
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element, PolicyExpressions expressions,
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element, PolicyExpressions expressions,
         string? protectedHeader, bool configured, bool identityConfigured, bool oneWay)
     {
         if (!configured) throw new InvalidOperationException("Secondary policy endpoints must be explicitly configured.");
@@ -71,7 +71,7 @@ internal sealed class SendRequestPolicy
         return policy.ApplyAsync;
     }
 
-    private async Task<bool> ApplyAsync(HttpContext http)
+    private async Task<PolicyOutcome> ApplyAsync(HttpContext http)
     {
         var context = PolicyContext.Get(http);
         var services = context.Services ?? throw new InvalidOperationException("Policy request services are unavailable.");
@@ -85,6 +85,7 @@ internal sealed class SendRequestPolicy
                 if (http.Request.Headers.TryGetValue(name, out var value)) headers[name] = value;
         foreach (var header in _headers) header(context, headers);
         if (_identity?.Invoke(context) is { } token) headers["Authorization"] = token;
+        if (_body is null && _copy && context.Section is "inbound" or "backend") await context.CaptureRequestAsync();
         var body = _body is not null ? PolicyBody.FromText(_body(context)).Bytes :
             _copy && context.Section is "inbound" or "backend" ? context.RequestBody?.Bytes : null;
         var request = new PolicyHttpRequest(url, method, headers.ToDictionary(pair => pair.Key,
@@ -92,7 +93,7 @@ internal sealed class SendRequestPolicy
         if (_oneWay)
         {
             services.Enqueue(request);
-            return true;
+            return PolicyOutcome.Continue;
         }
         try
         {
@@ -103,6 +104,6 @@ internal sealed class SendRequestPolicy
         {
             context.AssignVariable(_variable!, null);
         }
-        return true;
+        return PolicyOutcome.Continue;
     }
 }

@@ -1,0 +1,19 @@
+<policies>
+  <inbound>
+    <base />
+    <validate-content unspecified-content-type-action="prevent" max-size="1024" size-exceeded-action="prevent"
+                      errors-variable-name="syntheticOperationValidation">
+      <content type="application/json" validate-as="json" schema-id="synthetic-content" action="prevent" />
+    </validate-content>
+    <set-header name="X-Synthetic-Operation-Reference" exists-action="override">
+      <value>@(context.Request.MatchedParameters["reference"])</value>
+    </set-header>
+    <rewrite-uri template="/synthetic/validate" copy-unmatched-params="false" />
+  </inbound>
+  <outbound>
+    <base />
+    <set-header name="X-Synthetic-Operation" exists-action="override">
+      <value>@(context.Operation.Id)</value>
+    </set-header>
+  </outbound>
+</policies>

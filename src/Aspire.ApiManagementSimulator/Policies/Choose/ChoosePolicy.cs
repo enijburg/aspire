@@ -5,11 +5,11 @@ namespace Aspire.ApiManagementSimulator;
 
 internal static class ChoosePolicy
 {
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element, PolicyExpressions expressions,
-        Func<IEnumerable<XElement>, PolicyPipeline> compileChildren)
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element, PolicyExpressions expressions,
+        Func<IEnumerable<XElement>, PolicyPipeline> compileChildren, out bool mayReadRequestBody)
     {
         Attributes(element);
-        var branches = new List<(Func<PolicyContext, object?> Condition, PolicyPipeline Pipeline)>();
+        var branches = new List<(Func<PolicyContext, object?> Condition, bool Capture, PolicyPipeline Pipeline)>();
         PolicyPipeline? otherwise = null;
         foreach (var child in element.Elements())
         {
@@ -19,23 +19,29 @@ internal static class ChoosePolicy
                 Attributes(child, "condition");
                 var condition = expressions.Compile((string?)child.Attribute("condition") ??
                     throw new InvalidOperationException("Missing choose condition."));
-                branches.Add((condition, compileChildren(child.Elements())));
+                var capture = expressions.TakeRequestBodyRequirement();
+                branches.Add((condition, capture, compileChildren(child.Elements())));
             }
             else if (child.Name == "otherwise" && otherwise is null && branches.Count > 0)
             {
                 Attributes(child);
                 otherwise = compileChildren(child.Elements());
             }
-            else throw new InvalidOperationException("Invalid choose branch.");
+            else throw new InvalidOperationException("Unsupported or invalid choose branch.");
         }
         if (branches.Count == 0) throw new InvalidOperationException("Choose requires at least one when branch.");
+        mayReadRequestBody = branches.Any(branch => branch.Capture || branch.Pipeline.MayReadRequestBody) ||
+            otherwise?.MayReadRequestBody == true;
         return async http =>
         {
             var context = PolicyContext.Get(http);
             foreach (var branch in branches)
+            {
+                if (branch.Capture) await context.CaptureRequestAsync();
                 if (PolicyExpressions.AsBool(branch.Condition(context)))
                     return await branch.Pipeline.ApplyAsync(http);
-            return otherwise is null || await otherwise.ApplyAsync(http);
+            }
+            return otherwise is null ? PolicyOutcome.Continue : await otherwise.ApplyAsync(http);
         };
     }
 }

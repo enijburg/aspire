@@ -1,6 +1,7 @@
 <policies>
   <inbound>
     <base />
+    <set-variable name="loggingEnabled" value='@("{{SyntheticLoggingEnabled}}".Equals("true", StringComparison.OrdinalIgnoreCase))' />
     <check-header name="X-Test-Mode" failed-check-httpcode="400" failed-check-error-message="Test mode required">
       <value>allowed</value>
     </check-header>
@@ -23,7 +24,6 @@
       <value>simulated</value>
     </set-header>
     <set-variable name="scenario" value='@(context.Request.Headers.GetValueOrDefault("X-Test-Scenario", ""))' />
-    <set-variable name="loggingEnabled" value='@("{{SyntheticLoggingEnabled}}".Equals("true", StringComparison.OrdinalIgnoreCase))' />
     <choose>
       <when condition='@((string)context.Variables["scenario"] == "validation")'>
         <validate-content unspecified-content-type-action="prevent" max-size="1024" size-exceeded-action="prevent"

@@ -5,7 +5,7 @@ namespace Aspire.ApiManagementSimulator;
 
 internal static class SetStatusPolicy
 {
-    internal static Func<HttpContext, Task<bool>> Compile(XElement element)
+    internal static Func<HttpContext, Task<PolicyOutcome>> Compile(XElement element)
     {
         Attributes(element, "code", "reason");
         Empty(element);
@@ -15,6 +15,6 @@ internal static class SetStatusPolicy
             throw new InvalidOperationException("Invalid response status.");
         // HTTP/2 has no reason phrase. Validate but do not attempt to forward a custom reason.
         if (element.Attribute("reason") is { } reason) Literal(reason.Value);
-        return http => { http.Response.StatusCode = status; return Task.FromResult(true); };
+        return http => { http.Response.StatusCode = status; return Task.FromResult(PolicyOutcome.Continue); };
     }
 }
