@@ -54,7 +54,8 @@ internal sealed class PolicyRequestCaptureStream(Stream source, long? expectedLe
         var buffer = new byte[8192];
         while (!_end && (expectedLength is null || _observed < expectedLength))
         {
-            await ReadAsync(buffer.AsMemory(), cancellationToken);
+            var count = await ReadAsync(buffer.AsMemory(), cancellationToken);
+            if (count == 0) break;
             if (_overflow) throw new PolicyBodyLimitException();
         }
         if (expectedLength is { } length && _observed != length)
