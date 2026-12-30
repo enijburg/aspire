@@ -9,7 +9,11 @@ var certificates = suppliedDirectory ?? generated!.RootDirectory;
 var root = Path.GetFullPath("../../..", builder.AppHostDirectory);
 string Cert(string name) => Path.Combine(certificates, name + ".pem");
 string Key(string name) => Path.Combine(certificates, name + ".key");
-var policyPath = Path.GetFullPath("policies.xml", builder.AppHostDirectory);
+var policyPath = Path.Combine(certificates, "gateway-policies.xml");
+var policyTemplate = File.ReadAllText(Path.Combine(builder.AppHostDirectory, "policies.xml"));
+File.WriteAllText(policyPath, policyTemplate
+    .Replace("__JWT_RSA_MODULUS__", File.ReadAllText(Path.Combine(certificates, "jwt-signing.n")), StringComparison.Ordinal)
+    .Replace("__JWT_RSA_EXPONENT__", File.ReadAllText(Path.Combine(certificates, "jwt-signing.e")), StringComparison.Ordinal));
 
 var backend = builder.AddDockerfile("backend", root,
         "playground/GatewaySimulation/GatewaySimulation.Api/Dockerfile")

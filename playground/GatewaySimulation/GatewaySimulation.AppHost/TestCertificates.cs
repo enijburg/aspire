@@ -41,6 +41,16 @@ public sealed class TestCertificates : IDisposable
             CreateLeaf(result.RootDirectory, "appgw-peer", peerCa, now);
             CreateLeaf(result.RootDirectory, "apim-peer", peerCa, now);
             CreateLeaf(result.RootDirectory, "other-peer", peerCa, now);
+            using var jwtKey = RSA.Create(2048);
+            var jwtKeyFile = Path.Combine(result.RootDirectory, "jwt-signing.key");
+            File.WriteAllText(jwtKeyFile, jwtKey.ExportPkcs8PrivateKeyPem());
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(jwtKeyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            var publicKey = jwtKey.ExportParameters(false);
+            File.WriteAllText(Path.Combine(result.RootDirectory, "jwt-signing.n"), Base64Url(publicKey.Modulus!));
+            File.WriteAllText(Path.Combine(result.RootDirectory, "jwt-signing.e"), Base64Url(publicKey.Exponent!));
             return result;
         }
         catch
@@ -58,6 +68,9 @@ public sealed class TestCertificates : IDisposable
             Directory.Delete(RootDirectory, recursive: true);
         }
     }
+
+    private static string Base64Url(byte[] value) =>
+        Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     private static X509Certificate2 CreateCa(string name, DateTimeOffset now, string directory)
     {

@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
     <InternalsVisibleTo Include="GatewaySimulation.Tests" />
     <ProjectReference Include="../Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
   </ItemGroup>

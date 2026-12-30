@@ -4,6 +4,17 @@
     <check-header name="X-Test-Mode" failed-check-httpcode="400" failed-check-error-message="Test mode required">
       <value>allowed</value>
     </check-header>
+    <validate-jwt header-name="Authorization" require-scheme="Bearer" output-token-variable-name="jwt">
+      <issuer-signing-keys>
+        <key n="__JWT_RSA_MODULUS__" e="__JWT_RSA_EXPONENT__" />
+      </issuer-signing-keys>
+      <audiences><audience>gateway-simulation-api</audience></audiences>
+      <issuers><issuer>gateway-simulation-issuer</issuer></issuers>
+      <required-claims><claim name="scope"><value>access</value></claim></required-claims>
+    </validate-jwt>
+    <rate-limit-by-key calls="2" renewal-period="60"
+        counter-key='@(((Jwt)context.Variables["jwt"]).Claims.GetValueOrDefault("sub", ""))'
+        remaining-calls-header-name="X-RateLimit-Remaining" />
     <set-header name="X-Policy-Applied" exists-action="override">
       <value>simulated</value>
     </set-header>

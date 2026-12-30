@@ -5,16 +5,21 @@ using Aspire.GatewaySimulators;
 
 namespace Aspire.ApiManagementSimulator;
 
-// Deliberately small, strict, literal-only APIM policy subset.
+// Deliberately small, strict APIM policy subset; no general expression evaluation.
 internal sealed class InboundPolicy
 {
     private readonly List<Func<HttpContext, Task<bool>>> _actions = [];
 
+    private readonly HashSet<string> _validatedTokenVariables = new(StringComparer.Ordinal);
+    private readonly TimeProvider _clock;
+
+    private InboundPolicy(TimeProvider clock) => _clock = clock;
+
     public string? BackendAddress { get; private set; }
 
-    public static InboundPolicy Load(string? path, string? protectedHeader)
+    public static InboundPolicy Load(string? path, string? protectedHeader, TimeProvider? clock = null)
     {
-        var policy = new InboundPolicy();
+        var policy = new InboundPolicy(clock ?? TimeProvider.System);
         if (string.IsNullOrWhiteSpace(path))
         {
             return policy;
@@ -85,6 +90,22 @@ internal sealed class InboundPolicy
 
         switch (element.Name.LocalName)
         {
+            case "validate-jwt":
+            {
+                var jwt = ValidateJwtPolicy.Parse(element);
+                if (jwt.VariableName is { } variable && !_validatedTokenVariables.Add(variable))
+                {
+                    throw new InvalidOperationException("Duplicate validated token variable.");
+                }
+                _actions.Add(jwt.ApplyAsync);
+                break;
+            }
+            case "rate-limit-by-key":
+            {
+                var limit = RateLimitByKeyPolicy.Parse(element, protectedHeader, _validatedTokenVariables, _clock);
+                _actions.Add(limit.ApplyAsync);
+                break;
+            }
             case "check-header":
             {
                 Attributes(element, "name", "failed-check-httpcode", "failed-check-error-message", "ignore-case");
@@ -204,19 +225,19 @@ internal sealed class InboundPolicy
         }
     }
 
-    private static bool ForbiddenHeader(string name) =>
+    internal static bool ForbiddenHeader(string name) =>
         name.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase) ||
         new[] { "Host", "Connection", "Content-Length", "Transfer-Encoding", "Upgrade", "Trailer", "TE", "Forwarded", "Proxy-Authorization" }
             .Contains(name, StringComparer.OrdinalIgnoreCase);
 
-    private static string Header(XElement element)
+    internal static string Header(XElement element)
     {
         var name = Required(element, "name");
         return SyntheticKey.IsHeaderName(name)
             ? name : throw new InvalidOperationException("Invalid policy header name.");
     }
 
-    private static string[] Values(XElement element)
+    internal static string[] Values(XElement element)
     {
         if (element.Elements().Any(child => child.Name != "value" || child.HasAttributes || child.HasElements))
         {
@@ -225,7 +246,7 @@ internal sealed class InboundPolicy
         return element.Elements("value").Select(child => Literal(child.Value)).ToArray();
     }
 
-    private static string Literal(string value)
+    internal static string Literal(string value)
     {
         if (value.Contains("@(", StringComparison.Ordinal) || value.Contains("@{", StringComparison.Ordinal) ||
             value.Any(char.IsControl))
@@ -235,16 +256,16 @@ internal sealed class InboundPolicy
         return value;
     }
 
-    private static string Required(XElement element, string name) =>
+    internal static string Required(XElement element, string name) =>
         Literal((string?)element.Attribute(name) ??
             throw new InvalidOperationException("Missing required policy attribute: " + name));
 
-    private static bool Boolean(XElement element, string name, bool fallback) =>
+    internal static bool Boolean(XElement element, string name, bool fallback) =>
         element.Attribute(name) is not { } attribute ? fallback :
         bool.TryParse(attribute.Value, out var value) ? value :
         throw new InvalidOperationException("Invalid policy boolean attribute.");
 
-    private static int Status(XElement element, string name, int fallback)
+    internal static int Status(XElement element, string name, int fallback)
     {
         if (element.Attribute(name) is not { } attribute)
         {
@@ -259,7 +280,7 @@ internal sealed class InboundPolicy
         return code;
     }
 
-    private static void Attributes(XElement element, params string[] allowed)
+    internal static void Attributes(XElement element, params string[] allowed)
     {
         if (element.Attributes().Any(attribute => attribute.Name.Namespace != XNamespace.None ||
             !allowed.Contains(attribute.Name.LocalName, StringComparer.Ordinal)))
@@ -268,10 +289,10 @@ internal sealed class InboundPolicy
         }
     }
 
-    private static bool HasNonWhitespaceText(XElement element) =>
+    internal static bool HasNonWhitespaceText(XElement element) =>
         element.Nodes().OfType<XText>().Any(text => !string.IsNullOrWhiteSpace(text.Value));
 
-    private static void Empty(XElement element)
+    internal static void Empty(XElement element)
     {
         if (element.HasElements || !string.IsNullOrWhiteSpace(element.Value))
         {

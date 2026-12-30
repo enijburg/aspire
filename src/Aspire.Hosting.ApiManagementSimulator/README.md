@@ -1,7 +1,7 @@
 # Aspire.Hosting.ApiManagementSimulator
 
 A standalone, development-only API gateway based on Kestrel, YARP and a
-strict, literal-only subset of inbound API policies. There is no dependency
+strict subset of inbound API policies. There is no dependency
 on the Application Gateway simulator.
 
 ```csharp
@@ -51,11 +51,76 @@ Empty sections and an empty `base` element are allowed (no inherited scopes).
 | set-backend-service | A single static base-url, before other inbound policies; must agree with an explicit backend |
 | rewrite-uri | Literal path with optional query retention, no templates |
 | return-response | An error status and optional single-line literal response body |
+| validate-jwt | Signed JWT, explicit trusted signing keys, issuer, audience, lifetime, required claims and validated token variable |
+| rate-limit-by-key | Local sliding-window throttling, keyed counters, HTTP 429 and Retry-After |
 
 Unsupported elements, attributes, expressions and protected header rewrites fail
 configuration rather than being ignored. The simulator does not implement the
-full APIM policy engine, nested expressions, authorization tokens, rate limiting,
-subscription management, or multiple APIs/backends.
+full APIM policy engine, general expression evaluation, subscription management,
+or multiple APIs/backends.
+
+### JWT validation
+
+Use the APIM XML format. Pass the RSA public modulus and exponent as Base64url
+values (RS256), or supply a Base64-encoded, at least 256-bit development key
+(HS256) as the text of a key element. Never commit signing secrets. Multiple
+keys and optional key IDs support static key rollover. Issuer and audience
+must be explicit, tokens must be signed and expiring, and optional required
+claims support match="all"/"any" and a literal separator. A validated token
+variable is request-local and cannot be populated from an unverified token.
+
+```xml
+<validate-jwt header-name="Authorization" require-scheme="Bearer"
+              output-token-variable-name="jwt">
+  <issuer-signing-keys>
+    <key n="PUBLIC_RSA_MODULUS_BASE64URL" e="AQAB" />
+  </issuer-signing-keys>
+  <audiences><audience>test-api</audience></audiences>
+  <issuers><issuer>test-issuer</issuer></issuers>
+  <required-claims>
+    <claim name="scope" match="all" separator=" ">
+      <value>read</value>
+    </claim>
+  </required-claims>
+</validate-jwt>
+<rate-limit-by-key calls="5" renewal-period="60"
+                  counter-key='@(((Jwt)context.Variables["jwt"]).Claims.GetValueOrDefault("sub", ""))'
+                  remaining-calls-header-name="X-RateLimit-Remaining" />
+```
+
+Replace the placeholder modulus with a real development public key. An invalid
+JWT stops execution with HTTP 401 by default; the response never contains
+validation exceptions. A custom error code/message and clock skew (0–300
+seconds) are supported. A custom token header may contain a raw JWT.
+OpenID discovery/JWKS retrieval, encrypted JWTs, certificate entity lookup,
+and the separate validate-azure-ad-token policy are not implemented.
+
+### Rate limiting
+
+Supported counter keys:
+
+- A literal global or logical key.
+- `@(context.Request.IpAddress)` (the immediate peer's IP, not the original
+  client IP through a preceding gateway).
+- `@(context.Request.Headers.GetValueOrDefault("X-Synthetic-Key", ""))` using
+  the configured, authenticated synthetic identity header only.
+- `@(((Jwt)context.Variables["jwt"]).Claims.GetValueOrDefault("sub", ""))`
+  using a single claim from a previously validated token variable.
+
+Unrecognized expressions are rejected at startup; arbitrary C# expressions
+are not executed. Missing or ambiguous keys fail with HTTP 400. Each policy
+instance uses an exact, thread-safe in-memory sliding window; calls must be
+1–10000 and renewal-period 1–300 seconds. A rejected request receives HTTP
+429 and Retry-After (or the configured replacement header). Optional
+remaining and total call headers report the post-admission counter.
+Counters are per simulator process and reset when restarted; separate policy
+instances have separate counters. Live partition count is capped at 1024;
+expired counters are reaped, and new partitions fail with HTTP 503 at capacity.
+Requests count when admitted by the rate limit policy, regardless of downstream
+outcome. Order authentication policies before rate limiting to avoid consuming
+authenticated quota on failed authentication. This intentionally does not
+simulate Azure's distributed throttling approximation, subscription-scoped
+rate-limit, increment conditions, or arbitrary policy variables.
 
 ## Build and reuse
 

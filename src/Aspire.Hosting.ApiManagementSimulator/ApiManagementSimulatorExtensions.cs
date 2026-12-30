@@ -100,7 +100,7 @@ public static class ApiManagementSimulatorExtensions
         return resource.WithEnvironment("Gateway__AllowedSyntheticKeys", string.Join(',', keys));
     }
 
-    /// <summary>Loads a supported, literal-only inbound API policy XML file.</summary>
+    /// <summary>Loads a supported inbound API policy XML file.</summary>
     public static IResourceBuilder<ApiManagementSimulatorResource> WithPolicyFile(
         this IResourceBuilder<ApiManagementSimulatorResource> resource, string path) =>
         GatewaySimulatorHosting.Mount(resource, path, "/certificates/policies.xml", "PolicyFile");

@@ -1,4 +1,8 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Net.Http.Json;
 using System.Security.Cryptography.X509Certificates;
 using Aspire.GatewaySimulators;
@@ -6,6 +10,7 @@ using Aspire.Hosting.Testing;
 using Aspire.Testing.MSTest;
 using GatewaySimulation.AppHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
 using OpenTelemetry;
 
 namespace GatewaySimulation.Tests;
@@ -16,6 +21,7 @@ public sealed class GatewayChainTests
 {
     private static TestCertificates? _generatedCertificates;
     private static AspireIntegrationTestHost? _host;
+    private static string? _jwtKeyPath;
     private static X509Certificate2Collection _roots = [];
     private static readonly Dictionary<string, X509Certificate2> Clients = new(StringComparer.Ordinal);
 
@@ -28,6 +34,8 @@ public sealed class GatewayChainTests
             _generatedCertificates = TestCertificates.Create();
             certificateDirectory = _generatedCertificates.RootDirectory;
         }
+
+        _jwtKeyPath = Path.Combine(certificateDirectory, "jwt-signing.key");
 
         string Cert(string name) => Path.Combine(certificateDirectory, name + ".pem");
         string Key(string name) => Path.Combine(certificateDirectory, name + ".key");
@@ -146,12 +154,45 @@ public sealed class GatewayChainTests
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/test");
         request.Headers.Add("X-Test-Mode", "allowed");
         request.Headers.Add("X-Synthetic-Key", "synthetic-beta");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken());
         using var response = await client.SendAsync(request);
         TestActivityScope.ReportStatusCode(response.StatusCode);
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         var identity = await response.Content.ReadFromJsonAsync<IdentityResponse>();
         Assert.IsNotNull(identity);
         Assert.AreEqual("synthetic-beta", identity.SyntheticKey);
+    }
+
+    [TracedTestMethod(HttpStatusCode.Unauthorized)]
+    public async Task MissingJwt_IsRejected()
+    {
+        using var response = await SendAsync("alpha", includeToken: false);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [TracedTestMethod(HttpStatusCode.Unauthorized)]
+    public async Task InvalidJwtAudience_IsRejected()
+    {
+        using var response = await SendAsync("alpha", token: CreateToken(audience: "wrong-audience"));
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [TracedTestMethod(HttpStatusCode.TooManyRequests)]
+    public async Task JwtSubject_HasIndependentRateLimit()
+    {
+        var token = CreateToken();
+        using var first = await SendAsync("alpha", token: token);
+        using var second = await SendAsync("alpha", token: token);
+        using var throttled = await SendAsync("alpha", token: token);
+        TestActivityScope.ReportStatusCode(throttled.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, second.StatusCode);
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, throttled.StatusCode);
+        Assert.IsNotNull(throttled.Headers.RetryAfter);
+        using var independent = await SendAsync("alpha");
+        Assert.AreEqual(HttpStatusCode.OK, independent.StatusCode);
     }
 
     [TracedTestMethod(HttpStatusCode.Forbidden)]
@@ -215,10 +256,14 @@ public sealed class GatewayChainTests
     }
 
     private static async Task<HttpResponseMessage> SendAsync(string clientName,
-        bool spoof = false, bool includePolicyHeader = true)
+        bool spoof = false, bool includePolicyHeader = true, string? token = null, bool includeToken = true)
     {
         using var client = _host!.CreateClient(clientName);
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/test?ignored=true");
+        if (includeToken)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token ?? CreateToken());
+        }
         if (includePolicyHeader)
         {
             request.Headers.Add("X-Test-Mode", "allowed");
@@ -229,6 +274,18 @@ public sealed class GatewayChainTests
             request.Headers.Add("X-Policy-Applied", "untrusted");
         }
         return await client.SendAsync(request);
+    }
+
+    private static string CreateToken(string audience = "gateway-simulation-api")
+    {
+        using var key = RSA.Create();
+        key.ImportFromPem(File.ReadAllText(_jwtKeyPath!));
+        var now = DateTime.UtcNow;
+        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+            "gateway-simulation-issuer", audience,
+            [new Claim("sub", Guid.NewGuid().ToString("N")), new Claim("scope", "access")],
+            now.AddMinutes(-1), now.AddMinutes(5),
+            new SigningCredentials(new RsaSecurityKey(key), SecurityAlgorithms.RsaSha256)));
     }
 
     private static async Task AssertStatusAsync(string name, HttpStatusCode expected)

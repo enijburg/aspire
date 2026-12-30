@@ -16,7 +16,7 @@ certificate, preventing callers from bypassing the proxy chain even if they can
 reach mapped ports. The development containers run as root to read owner-only test key files on bind mounts.
 Private keys are generated in a temporary directory, mounted
 read-only and removed after normal teardown. An interrupted or forcibly killed run
-may leave its temporary directory; remove it if needed. No keys are committed.
+may leave its temporary directory; remove it if needed. No keys are committed. A separate per-run RSA signing key generates test JWTs; only its public modulus and exponent are inserted into the mounted APIM policy.
 
 Server certificates include the resource name, its Aspire container-network DNS
 name (`<resource>.dev.internal`) and the localhost/loopback addresses used by
@@ -60,6 +60,9 @@ are artificial strings; no external credentials or Azure resources are needed.
 - Direct API-management/backend requests with the wrong service peer are denied.
 - HTTP health ports cannot forward requests.
 - Inbound policy checks, static header rewriting, request path rewriting and rejection.
+- RSA JWT signature, issuer, audience, lifetime and required claim validation in APIM.
+- A real HTTP 429 with Retry-After, isolated per validated JWT subject.
+- Unit coverage of invalid JWTs, policy parsing, rate-limit concurrency and sliding-window expiry.
 - Policy parser rejects unsupported or unsafe configurations.
 - Custom chain validation requires appropriate EKU and enforces certificate hostname.
 
