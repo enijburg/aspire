@@ -9,7 +9,7 @@ flowchart LR
     APIM -->|mTLS and mapped backend key| API["Backend API"]
 ```
 
-The AppHost builds three Linux containers locally and uses a unique, short-lived
+The AppHost builds four Linux containers locally and uses a unique, short-lived
 test PKI for each execution. There are separate trust roots for servers,
 external clients and service peers. Internal listeners pin the expected peer
 certificate, preventing callers from bypassing the proxy chain even if they can
@@ -101,3 +101,21 @@ Windows with Docker Desktop Linux containers: run the existing playground
 instructions and start the tests resource in the Aspire dashboard for the
 AppHost-mode qualification. Linux CI runs the standalone integration tests;
 Windows/dashboard interactive qualification remains a separate manual check.
+
+
+## Synthetic policy lifecycle qualification
+
+The policy-fixtures resource hosts a fictional token exchange endpoint and an
+in-memory logging collector, both accessible only through a pinned development
+mTLS peer. The shared sample image is run in a separate container for the
+fixtures. The backend validates the independently signed exchanged JWT; it
+rejects forwarded subscription credentials. The collector validates a separate
+simulated managed identity JWT. All signing keys and certificates are freshly
+generated and mounted read-only for each run.
+
+The XML uses synthetic request/metadata names and covers typed variables,
+named values, multi-statement extraction, nested choose, send-request,
+response JSON extraction, dynamic Authorization override, credential removal,
+backend/outbound/on-error stages and asynchronous one-way logging. Ordinary
+legacy gateway tests continue to exercise the original inbound policies.
+Payload logging is explicitly enabled only in this synthetic fixture.

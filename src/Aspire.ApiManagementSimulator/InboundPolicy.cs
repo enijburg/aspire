@@ -91,7 +91,15 @@ internal sealed class InboundPolicy
         {
             try
             {
-                if (_requiresRequestBody) await context.CaptureRequestAsync();
+                if (_requiresRequestBody)
+                {
+                    try { await context.CaptureRequestAsync(); }
+                    catch (PolicyBodyLimitException)
+                    {
+                        http.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                        return;
+                    }
+                }
                 if (await _pipelines["inbound"].ApplyAsync(http))
                 {
                     context.Section = "backend";

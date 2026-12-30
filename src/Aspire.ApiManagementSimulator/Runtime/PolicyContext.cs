@@ -52,7 +52,9 @@ internal sealed class PolicyContext
     internal async Task CaptureRequestAsync()
     {
         var request = Http.Request;
-        request.EnableBuffering(bufferThreshold: 32 * 1024, bufferLimit: PolicySettings.MaxBodyBytes);
+        if (request.ContentLength > PolicySettings.MaxBodyBytes)
+            throw new PolicyBodyLimitException();
+        request.EnableBuffering(bufferThreshold: 32 * 1024);
         var data = await PolicyBody.ReadAsync(request.Body, Http.RequestAborted);
         request.Body.Position = 0;
         RequestBody = data.Length == 0 ? null : new PolicyBody(data);
@@ -105,7 +107,7 @@ internal sealed record PolicyBody(byte[] Bytes)
     internal static PolicyBody FromText(string text)
     {
         if (Encoding.UTF8.GetByteCount(text) > PolicySettings.MaxBodyBytes)
-            throw new InvalidOperationException("Policy body limit exceeded.");
+            throw new PolicyBodyLimitException();
         return new PolicyBody(Encoding.UTF8.GetBytes(text));
     }
 
@@ -121,12 +123,14 @@ internal sealed record PolicyBody(byte[] Bytes)
     }
 }
 
+internal sealed class PolicyBodyLimitException() : InvalidOperationException("Policy body limit exceeded.") { }
+
 internal sealed class BoundedPolicyStream : MemoryStream
 {
     private void Check(long count)
     {
         if (count < 0 || Position + count > PolicySettings.MaxBodyBytes)
-            throw new InvalidOperationException("Policy body limit exceeded.");
+            throw new PolicyBodyLimitException();
     }
     public override void Write(byte[] buffer, int offset, int count) { Check(count); base.Write(buffer, offset, count); }
     public override void Write(ReadOnlySpan<byte> buffer) { Check(buffer.Length); base.Write(buffer); }
@@ -137,7 +141,7 @@ internal sealed class BoundedPolicyStream : MemoryStream
     { Check(buffer.Length); return base.WriteAsync(buffer, cancellationToken); }
     public override void SetLength(long value)
     {
-        if (value > PolicySettings.MaxBodyBytes) throw new InvalidOperationException("Policy body limit exceeded.");
+        if (value > PolicySettings.MaxBodyBytes) throw new PolicyBodyLimitException();
         base.SetLength(value);
     }
 }

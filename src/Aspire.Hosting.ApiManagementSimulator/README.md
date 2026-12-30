@@ -1,7 +1,7 @@
 # Aspire.Hosting.ApiManagementSimulator
 
 A standalone, development-only API gateway based on Kestrel, YARP and a
-strict subset of inbound API policies. There is no dependency
+strict subset of API policies. There is no dependency
 on the Application Gateway simulator.
 
 ```csharp
@@ -41,8 +41,10 @@ and `backend.dev.internal` for the backend). Hostname validation remains enabled
 ## Supported policy subset
 
 A policy document has a `policies` root and optional inbound, backend,
-outbound and on-error sections. Only inbound policies are evaluated.
-Empty sections and an empty `base` element are allowed (no inherited scopes).
+outbound and on-error sections. All four stages are supported; a normal backend
+response (including HTTP errors) executes outbound policies, whereas transport and
+policy-execution failures enter on-error. A short-circuit return-response skips the
+remaining stages. Empty sections and an empty `base` element are allowed (no inherited scopes).
 Only matched data-plane routes execute policies; unmatched paths do not consume quota.
 HTTPS backends are mandatory unless explicitly opted into local HTTP with
 `WithInsecureHttpBackend()`.
@@ -50,16 +52,23 @@ HTTPS backends are mandatory unless explicitly opted into local HTTP with
 | Element | Supported behavior |
 | --- | --- |
 | check-header | Required literal header, optional literal values, explicit error status/message and ignore-case |
-| set-header | Literal override/delete or mapping from the authenticated ingress identity to a different backend header; source and transport headers stay protected |
+| set-header | Request/response override, delete, literal append/skip, restricted dynamic value and trusted identity mapping |
+| set-variable | Request-scoped scalar variables from literals or restricted expressions |
+| choose | Ordered first-match when branches with optional otherwise and nested policies |
+| set-body | Literal or restricted expression replacing the request or buffered response body |
+| set-status | Literal response status; reason is accepted but not transported |
+| send-request | Explicit allowlisted secondary HTTP request; typed response variable, timeout and ignore-error |
+| send-one-way-request | Bounded asynchronous HTTP request queue with delivery metrics |
+| authentication-managed-identity | Explicitly configured local signed development token for an allowed audience |
 | set-backend-service | A single static base-url, before other inbound policies; must agree with an explicit backend |
 | rewrite-uri | Literal path with optional query retention, no templates |
-| return-response | An error status and optional single-line literal response body |
+| return-response | Early response with optional literal status, headers and expression/literal body |
 | validate-jwt | Signed JWT, explicit trusted signing keys, issuer, audience, lifetime, required claims and validated token variable |
 | rate-limit-by-key | Local sliding-window throttling, keyed counters, HTTP 429 and Retry-After |
 
 Unsupported elements, attributes, expressions and protected header rewrites fail
 configuration rather than being ignored. The simulator does not implement the
-full APIM policy engine, general expression evaluation, subscription management,
+full APIM policy engine, unrestricted C# execution, subscription management,
 or multiple APIs/backends.
 
 ### Mapping the authenticated identity to a backend header
@@ -179,6 +188,105 @@ outcome. Order authentication policies before rate limiting to avoid consuming
 authenticated quota on failed authentication. This intentionally does not
 simulate Azure's distributed throttling approximation, subscription-scoped
 rate-limit, increment conditions, or arbitrary policy variables.
+
+## Request-scoped context and expressions
+
+The compiler uses Roslyn **only to parse** an allowlisted expression subset.
+It does not compile source, load arbitrary types, use reflection, run scripts,
+execute loops or invoke arbitrary code. It recognizes scalar expressions,
+casts, comparisons, short-circuit conditions, string methods, null propagation,
+interpolation, simple local declarations/assignments/if/return blocks, JSON
+object extraction/construction using APIM-shaped JObject/JProperty syntax,
+and validated JWT claim access. Unknown names, syntax and unsupported members
+are rejected where statically detectable; incompatible runtime types fail closed.
+Policy authors remain trusted: authorized policies can access configured values
+and explicitly select fields to be forwarded or logged.
+
+Variables are isolated per request, including typed secondary responses and
+validated JWTs that cannot be replaced with scalar values. Request and response
+views expose headers, URL/query, matched route values, method, IP, bodies,
+status, request ID, elapsed time and sanitized last error information. API,
+operation, product and subscription IDs are supplied as static test metadata;
+this is not a subscription registry or operation-template router.
+
+Use `preserveContent: true` for As<string> and As<JObject> reads. Request capture
+is conservative when policies use body expressions or copy mode; response
+capture occurs only with nonempty outbound/on-error stages. Body capture and
+secondary response bodies are limited to 1 MiB. Streaming responses, upgrades,
+trailers, compressed-body decoding and arbitrary JSON/JObject methods are not
+a supported conformance surface. Inbound-only policies without body access
+retain the original streaming forwarding path.
+
+## Synthetic secondary requests
+
+Configure allowed origins/path prefixes and named values explicitly in an AppHost:
+
+```csharp
+apim.WithNamedValue("SyntheticLoggingEnabled", "false")
+    .WithPolicyEndpoint("SyntheticFixtureUrl", fixtures.GetEndpoint("https"))
+    .WithPolicyRequestTrust("certs/server-ca.pem")
+    .WithPolicyRequestClientCertificate("certs/policy-peer.pem", "certs/policy-peer.key")
+    .WithPolicyMetadata("synthetic-api", "synthetic-operation",
+        "synthetic-product", "synthetic-subscription");
+```
+
+WithNamedValue is for nonsecret strings. WithSecretNamedValueFile mounts a private,
+read-only file; its content does not enter the environment or custom telemetry.
+Named references are substituted as data, including inside expression string
+tokens and interpolated text; they are not re-parsed as executable source.
+
+```xml
+<send-request mode="new" response-variable-name="syntheticResponse" timeout="5" ignore-error="true">
+  <set-url>{{SyntheticFixtureUrl}}/synthetic/token</set-url>
+  <set-method>POST</set-method>
+  <set-header name="Content-Type" exists-action="override">
+    <value>application/json</value>
+  </set-header>
+  <set-body>{"clientCode":"synthetic-client"}</set-body>
+</send-request>
+```
+
+Only explicit destinations are allowed. The secondary HTTP handler disables
+redirects, cookies and proxies, uses independent TLS settings, and requires
+HTTPS unless WithInsecurePolicyHttp is explicitly enabled. New mode never
+implicitly forwards incoming credentials or the forwarding client's certificate.
+Copy mode intentionally copies only Accept, Accept-Language, Content-Type and
+(inbound/backend only) body; it is not full APIM header-copy parity.
+HTTP errors are returned as response objects; timeout/transport errors yield
+null with ignore-error=true, but unsafe destinations and expression errors
+are never suppressed. Caller cancellation is not treated as an ignored error.
+
+One-way requests snapshot the outgoing message into a 64-entry queue and are
+sent by a single lifecycle-owned worker. Full queues reject rather than grow
+without bounds. Worker results are counted without logging body, URI, headers
+or credentials. Delivery is best effort; tests should wait for a collector's
+assertion surface rather than assume synchronous delivery. Shutdown drains for
+at most five seconds.
+
+### Simulated managed identity
+
+```csharp
+apim.WithSimulatedManagedIdentity("certs/synthetic-identity.key",
+    "synthetic-identity-issuer", "synthetic-gateway",
+    "urn:synthetic:collector");
+```
+
+```xml
+<authentication-managed-identity resource="urn:synthetic:collector" />
+```
+
+Only explicitly allowed audiences receive short-lived HS256 tokens from the
+mounted development-only key; use a different key from external JWT and
+token-exchange signing keys. No Azure resource or Entra ID token is requested.
+The default token is attached as a Bearer authorization header; an explicit
+output-token-variable-name captures it instead. User-assigned client IDs,
+Azure token caching, Azure-managed identity credentials and actual cloud
+authorization are not simulated.
+
+The playground demonstrates this entire lifecycle using fictional token and
+logging endpoints. Payload capture must be opt-in and limited to synthetic
+test data; do not copy production policies, credentials or sensitive payloads
+into the public example.
 
 ## Observability
 

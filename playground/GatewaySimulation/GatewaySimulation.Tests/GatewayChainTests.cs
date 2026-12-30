@@ -305,8 +305,8 @@ public sealed class GatewayChainTests
         Assert.AreEqual("synthetic-product", log["productId"]?.ToString());
         Assert.AreEqual(payload, log["requestBody"]?.ToString());
         Assert.AreEqual(200, log["statusCode"]!.GetValue<int>());
-        StringAssert.DoesNotContain(log.ToJsonString(), "synthetic-access");
-        StringAssert.DoesNotContain(log.ToJsonString(), "Bearer ");
+        Assert.IsFalse(log.ToJsonString().Contains("synthetic-access", StringComparison.Ordinal));
+        Assert.IsFalse(log.ToJsonString().Contains("Bearer ", StringComparison.Ordinal));
     }
 
     [TracedTestMethod(HttpStatusCode.OK)]
