@@ -44,7 +44,7 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
 
     /// <summary>
     /// <see langword="true"/> when the test is running in standalone mode (the AppHost
-    /// detection environment variable is absent or empty).
+    /// marker is absent in automatic mode).
     /// </summary>
     public bool IsStandalone { get; private set; }
 
@@ -144,30 +144,52 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        if (_started)
+        try
         {
-            await StopAsync();
+            if (_started)
+            {
+                await StopAsync();
+            }
         }
-
-        _host?.Dispose();
-        _host = null;
-
-        if (_app is not null)
+        finally
         {
-            await _app.DisposeAsync();
-            _app = null;
+            try
+            {
+                _host?.Dispose();
+            }
+            finally
+            {
+                _host = null;
+                try
+                {
+                    if (_app is not null)
+                    {
+                        await _app.DisposeAsync();
+                    }
+                }
+                finally
+                {
+                    _app = null;
+                    _standaloneLoggerFactory?.Dispose();
+                    _standaloneLoggerFactory = null;
+                }
+            }
         }
-
-        _standaloneLoggerFactory?.Dispose();
     }
 
     // ─── Internal build logic (called by AspireIntegrationTestHostBuilder) ───
 
-    internal async Task BuildInternalAsync()
+    internal async Task BuildInternalAsync(CancellationToken cancellationToken)
     {
         // ── 1. Mode detection ────────────────────────────────────────────
-        IsStandalone = string.IsNullOrEmpty(
-            Environment.GetEnvironmentVariable(_options.AppHostDetectionEnvVar));
+        cancellationToken.ThrowIfCancellationRequested();
+        IsStandalone = _options.ExecutionMode switch
+        {
+            IntegrationTestExecutionMode.Standalone => true,
+            IntegrationTestExecutionMode.AppHost => false,
+            _ => !string.Equals(Environment.GetEnvironmentVariable("ASPIRE_INTEGRATION_TEST_MODE"),
+                "apphost", StringComparison.OrdinalIgnoreCase)
+        };
 
         Dictionary<string, Uri>? resolvedEndpoints = null;
 
@@ -177,12 +199,10 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
             if (_options.CreateStandaloneBuilder is null)
             {
                 throw new InvalidOperationException(
-                    $"Running in standalone mode (environment variable " +
-                    $"'{_options.AppHostDetectionEnvVar}' is not set) but no " +
-                    $"CreateStandaloneBuilder factory was provided in the options.");
+                    "Running in standalone mode but no standalone builder factory was provided.");
             }
 
-            var testingBuilder = await _options.CreateStandaloneBuilder();
+            var testingBuilder = await _options.CreateStandaloneBuilder(cancellationToken).WaitAsync(cancellationToken);
 
             // Allow the consumer to further configure the builder.
             _options.ConfigureStandaloneBuilder?.Invoke(testingBuilder);
@@ -207,15 +227,15 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
                 logging.AddFilter("Aspire.Hosting.Dcp", LogLevel.Warning);
             });
 
-            _app = await testingBuilder.BuildAsync();
+            _app = await testingBuilder.BuildAsync(cancellationToken);
 
-            await _app.StartAsync();
+            await _app.StartAsync(cancellationToken);
 
             // Wait for named resources to become healthy and resolve their endpoints.
             resolvedEndpoints = new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase);
             foreach (var resource in _options.Resources)
             {
-                await _app.ResourceNotifications.WaitForResourceHealthyAsync(resource.Name);
+                await _app.ResourceNotifications.WaitForResourceHealthyAsync(resource.Name, cancellationToken: cancellationToken);
 
                 resolvedEndpoints[resource.EffectiveClientName] = ResolveEndpoint(_app, resource);
             }
@@ -251,19 +271,8 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
                 });
         }
 
-        // Preserve the established default for existing consumers. A named client's explicit
-        // handler is registered afterwards and replaces it for that client.
-        hostBuilder.Services.ConfigureHttpClientDefaults(http =>
-        {
-            http.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback =
-                    HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
-            });
-        });
-
-        // Named clients retain legacy dev-cert behavior only when no explicit handler was supplied.
-        // Each identity uses a separate named client and connection pool.
+        // The default HTTP handler validates the server certificate. Only the named
+        // client that explicitly requests a development bypass can disable validation.
         foreach (var resource in _options.Resources)
         {
             Uri address;
@@ -286,6 +295,13 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
             if (resource.HandlerFactory is { } handlerFactory)
             {
                 client.ConfigurePrimaryHttpMessageHandler(handlerFactory);
+            }
+            else if (resource.AllowInsecureDevelopmentCertificate)
+            {
+                client.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+                });
             }
         }
 

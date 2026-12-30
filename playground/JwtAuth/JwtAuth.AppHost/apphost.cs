@@ -20,6 +20,7 @@ builder.AddDotnetProject("tests", "../JwtAuth.Tests/JwtAuth.Tests.csproj")
     .WithReference(apiTwo)
     .WaitFor(apiOne)
     .WaitFor(apiTwo)
+    .WithEnvironment("ASPIRE_INTEGRATION_TEST_MODE", "apphost")
     .WithArgs("--settings", "test.runsettings")
     .WithExplicitStart();
 

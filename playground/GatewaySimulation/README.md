@@ -84,3 +84,20 @@ Local data-plane behavior only: no Azure control-plane provisioning, WAF,
 full policy language, revocation service or production network simulation.
 The feature intentionally does not use App Model v2.
 
+
+## Architecture and qualification
+
+APIM compiles policy XML once into ordered vertical policy slices: each slice
+owns parsing, validation and execution. Shared XML syntax, expression parsing
+and policy dispatch are kept small; shared Kestrel/YARP transport code remains
+independent of APIM policies. Tests cover both RSA and the DevJwt factory's
+HS256 tokens, rejected unmatched routes without quota consumption, and the
+explicit HTTP-development opt-in. The AppHost-managed tests set the explicit
+execution marker; direct tests own their AppHost. Local-only images and NuGet
+packages share a version. Run the package qualification on Linux with
+`bash scripts/Validate-GatewayPackages.sh` from the repository root.
+
+Windows with Docker Desktop Linux containers: run the existing playground
+instructions and start the tests resource in the Aspire dashboard for the
+AppHost-mode qualification. Linux CI runs the standalone integration tests;
+Windows/dashboard interactive qualification remains a separate manual check.

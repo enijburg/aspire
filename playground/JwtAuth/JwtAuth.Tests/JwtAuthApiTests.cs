@@ -35,23 +35,23 @@ public sealed class JwtAuthApiTests
         string? standaloneSigningKey = null;
 
         // Build the Aspire test host. Mode detection (AppHost vs standalone) happens
-        // inside BuildAsync by checking the OTEL_EXPORTER_OTLP_ENDPOINT env var.
+        // inside BuildAsync by checking the explicit ASPIRE_INTEGRATION_TEST_MODE marker.
         _testHost = await AspireIntegrationTestHost.CreateBuilder()
-            .WithResource("api-one")
-            .WithResource("api-two")
+            .WithResource("api-one", allowInsecureDevelopmentCertificate: true)
+            .WithResource("api-two", allowInsecureDevelopmentCertificate: true)
             .WithActivitySource(TracedTestMethodAttribute.TestActivitySource.Name)
             .WithServiceDefaults(builder => builder.AddServiceDefaults())
-            .WithStandaloneBuilder(() =>
-                DistributedApplicationTestingBuilder.CreateAsync<JwtAuth.AppHost.AppHostMarker>())
+            .WithStandaloneBuilder(ct =>
+                DistributedApplicationTestingBuilder.CreateAsync<JwtAuth.AppHost.AppHostMarker>(cancellationToken: ct))
             .ConfigureStandaloneBuilder(builder =>
             {
                 // Capture the signing key that was generated/loaded by the AppHost code
                 // (via EnsureSigningKey in AddSharedDevJwtAuthority).
                 standaloneSigningKey = builder.Configuration[SharedDevJwtAuthority.DefaultSigningKeySecret];
             })
-            .BuildAsync();
+            .BuildAsync(context.CancellationToken);
 
-        await _testHost.StartAsync();
+        await _testHost.StartAsync(context.CancellationToken);
 
         if (_testHost.IsStandalone)
         {

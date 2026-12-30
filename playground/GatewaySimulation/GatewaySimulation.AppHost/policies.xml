@@ -7,6 +7,7 @@
     <validate-jwt header-name="Authorization" require-scheme="Bearer" output-token-variable-name="jwt">
       <issuer-signing-keys>
         <key n="__JWT_RSA_MODULUS__" e="__JWT_RSA_EXPONENT__" />
+        <key>{{dev-jwt-signing-key}}</key>
       </issuer-signing-keys>
       <audiences><audience>gateway-simulation-api</audience></audiences>
       <issuers><issuer>gateway-simulation-issuer</issuer></issuers>

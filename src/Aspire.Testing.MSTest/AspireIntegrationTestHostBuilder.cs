@@ -11,8 +11,9 @@ public sealed class AspireIntegrationTestHostBuilder
 {
     private readonly List<ResourceEndpoint> _resources = [];
     private readonly List<string> _activitySourceNames = [];
-    private const string AppHostDetectionEnvVar = "OTEL_EXPORTER_OTLP_ENDPOINT";
-    private Func<Task<IDistributedApplicationTestingBuilder>>? _createStandaloneBuilder;
+    private IntegrationTestExecutionMode _executionMode;
+    private TimeSpan _startupTimeout = TimeSpan.FromMinutes(3);
+    private Func<CancellationToken, Task<IDistributedApplicationTestingBuilder>>? _createStandaloneBuilder;
     private Action<IDistributedApplicationTestingBuilder>? _configureStandaloneBuilder;
     private Action<IHostApplicationBuilder>? _configureServiceDefaults;
 
@@ -30,13 +31,18 @@ public sealed class AspireIntegrationTestHostBuilder
     /// <see langword="null"/> the endpoint name is derived from
     /// <paramref name="schemePreference"/>.
     /// </param>
+    /// <param name="allowInsecureDevelopmentCertificate">Explicitly disable certificate validation for this local named client only.</param>
     /// <returns>This builder for chaining.</returns>
     public AspireIntegrationTestHostBuilder WithResource(
         string name,
         string schemePreference = "https+http",
-        string? endpointName = null)
+        string? endpointName = null,
+        bool allowInsecureDevelopmentCertificate = false)
     {
-        _resources.Add(new ResourceEndpoint(name, schemePreference, endpointName));
+        _resources.Add(new ResourceEndpoint(name, schemePreference, endpointName)
+        {
+            AllowInsecureDevelopmentCertificate = allowInsecureDevelopmentCertificate
+        });
         return this;
     }
 
@@ -99,7 +105,34 @@ public sealed class AspireIntegrationTestHostBuilder
         Func<Task<IDistributedApplicationTestingBuilder>> factory)
     {
         ArgumentNullException.ThrowIfNull(factory);
+        _createStandaloneBuilder = _ => factory();
+        return this;
+    }
+
+    /// <summary>Supplies a cancellable standalone builder factory.</summary>
+    public AspireIntegrationTestHostBuilder WithStandaloneBuilder(
+        Func<CancellationToken, Task<IDistributedApplicationTestingBuilder>> factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
         _createStandaloneBuilder = factory;
+        return this;
+    }
+
+    /// <summary>Overrides automatic execution mode selection.</summary>
+    public AspireIntegrationTestHostBuilder WithExecutionMode(IntegrationTestExecutionMode mode)
+    {
+        if (!Enum.IsDefined(mode))
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        _executionMode = mode;
+        return this;
+    }
+
+    /// <summary>Bounds standalone startup and readiness.</summary>
+    public AspireIntegrationTestHostBuilder WithStartupTimeout(TimeSpan timeout)
+    {
+        if (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1)
+            throw new ArgumentOutOfRangeException(nameof(timeout));
+        _startupTimeout = timeout;
         return this;
     }
 
@@ -145,27 +178,30 @@ public sealed class AspireIntegrationTestHostBuilder
     /// A configured but not yet started <see cref="AspireIntegrationTestHost"/>.
     /// Call <see cref="IHost.StartAsync(CancellationToken)"/> to start the host.
     /// </returns>
-    public async Task<AspireIntegrationTestHost> BuildAsync()
+    public async Task<AspireIntegrationTestHost> BuildAsync(CancellationToken cancellationToken = default)
     {
         var options = new AspireIntegrationTestHostOptions
         {
-            AppHostDetectionEnvVar = AppHostDetectionEnvVar,
-            Resources = _resources,
+            ExecutionMode = _executionMode,
+            StartupTimeout = _startupTimeout,
+            Resources = _resources.ToArray(),
             CreateStandaloneBuilder = _createStandaloneBuilder,
             ConfigureStandaloneBuilder = _configureStandaloneBuilder,
             ConfigureServiceDefaults = _configureServiceDefaults,
-            ActivitySourceNames = _activitySourceNames,
+            ActivitySourceNames = _activitySourceNames.ToArray(),
         };
 
         var host = new AspireIntegrationTestHost(options);
         try
         {
             if (_resources.GroupBy(resource => resource.EffectiveClientName, StringComparer.OrdinalIgnoreCase)
-                .Any(group => group.Count() > 1 && group.Any(resource => resource.HandlerFactory is not null)))
+                .Any(group => group.Count() > 1))
             {
                 throw new ArgumentException("The HTTP client name is already registered.");
             }
-            await host.BuildInternalAsync();
+            using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            startup.CancelAfter(options.StartupTimeout);
+            await host.BuildInternalAsync(startup.Token);
             return host;
         }
         catch

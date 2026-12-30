@@ -26,8 +26,8 @@ When using an Aspire container endpoint as the backend, its server certificate
 must match the resolved container-network DNS name (for example,
 `backend.dev.internal`). The same requirement applies to the gateway certificate
 when another container uses the gateway's Aspire HTTPS endpoint.
-An explicit HTTP backend URL is also supported through `WithBackend(string)`
-when TLS options for that backend are not needed.
+HTTPS is required by default. A plaintext HTTP backend requires the explicit
+local-test opt-in `WithInsecureHttpBackend()` and cannot use backend TLS options.
 
 The optional synthetic identity is read from exactly one X.500 subject serialNumber
 attribute. It is an arbitrary test identifier consisting of ASCII letters, digits,
@@ -56,7 +56,8 @@ docker build -f src/Aspire.ApplicationGatewaySimulator/Dockerfile -t aspire-appl
 dotnet pack src/Aspire.Hosting.ApplicationGatewaySimulator/Aspire.Hosting.ApplicationGatewaySimulator.csproj -c Release
 ```
 
-The hosting project is independently packable. No image is published by this
+The hosting project is independently packable. The package and default image tag
+are derived from GatewaySimulatorVersion in Directory.Build.props. No image is published by this
 feature; without a build context the integration uses the locally tagged image.
 
 ## Limits

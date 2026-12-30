@@ -34,6 +34,11 @@ public static class ApplicationGatewaySimulatorExtensions
         this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string address) =>
         GatewaySimulatorHosting.Backend(resource, address);
 
+    /// <summary>Explicitly opts in to a plaintext HTTP backend in local tests.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithInsecureHttpBackend(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource) =>
+        resource.WithEnvironment("Gateway__AllowInsecureHttpBackend", "true");
+
     /// <summary>Configures the HTTPS server certificate and private key as read-only file mounts.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithServerCertificate(
         this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string certificate, string privateKey) =>

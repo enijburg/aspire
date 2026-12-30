@@ -58,7 +58,7 @@ The AppHost creates a shared development JWT authority (`dev-jwt`) and distribut
 
 6. **Profile-based token injection** — `WithDevJwtProfileToken(devJwt, profile, ...)` reads a saved profile's claims from user-secrets (`DevJwt:Profiles:{profile}:*`) and mints a fresh JWT at orchestration time. Profiles are created and managed via the dashboard's "Generate JWT" command.
 
-7. **Dashboard visibility** — The `dev-jwt` resource displays its Issuer, Audience, SigningKey, and BearerToken as environment variables in the Aspire dashboard's resource details panel. The SigningKey and BearerToken values are shown with the built-in show/hide masking toggle.
+7. **Dashboard visibility** — The `dev-jwt` resource displays issuer, audience and configuration/token status in the Aspire dashboard. Actual signing keys and bearer tokens are not copied into the custom resource snapshot. The development services and tests still receive their explicitly configured authentication environment variables; use local development only.
 
 ## API Endpoints
 
@@ -84,7 +84,7 @@ The AppHost creates a shared development JWT authority (`dev-jwt`) and distribut
 - **AppHost mode** — launched by the Aspire orchestrator. Tokens and JWT authority config are injected as environment variables.
 - **Standalone mode** — launched from Test Explorer, ReSharper, or CI. The test builds and starts the AppHost's `DistributedApplication` itself, waits for resources to be ready, and mints tokens locally.
 
-Mode detection is automatic: if `OTEL_EXPORTER_OTLP_ENDPOINT` is set (which the Aspire orchestrator always provides), the test runs in AppHost mode; otherwise it falls back to standalone.
+Mode detection is automatic: if the test resource sets `ASPIRE_INTEGRATION_TEST_MODE=apphost`, the test runs in AppHost mode; otherwise it falls back to standalone.
 
 ### `AspireIntegrationTestHost` Builder Pattern
 
@@ -127,6 +127,7 @@ The test project is registered in the AppHost with:
 - **`WithReference(apiOne)` / `WithReference(apiTwo)`** — receives service endpoint URLs as `services__api-one__https__0` (and `http` fallback) environment variables.
 - **`WaitFor(apiOne)` / `WaitFor(apiTwo)`** — ensures both APIs are healthy before the tests start.
 - **`WithArgs("--settings", "test.runsettings")`** — passes the runsettings file to the MSTest runner so `Console.WriteLine` output flows to stdout and appears in the Aspire dashboard console logs.
+- **`WithEnvironment("ASPIRE_INTEGRATION_TEST_MODE", "apphost")`** — explicitly marks orchestrator ownership, independent of telemetry configuration.
 - **`WithExplicitStart()`** — the test project does not auto-start with the AppHost; it must be started manually from the Aspire dashboard.
 - **`EnableMSTestRunner`** — set to `true` in the `.csproj` so the project runs tests when launched as an executable (required for Aspire orchestration).
 - **`test.runsettings`** — disables MSTest's `CaptureTraceOutput` (which redirects `Console.Out` into per-test buffers) so diagnostic output reaches stdout and is visible in the Aspire dashboard.
@@ -213,7 +214,7 @@ Every endpoint on both APIs is covered by an **authenticated** (happy-path) test
 
 ### Test Flow
 
-1. `ClassInitialize` builds an `AspireIntegrationTestHost` using the builder pattern. Mode detection happens inside `BuildAsync()` by checking the `OTEL_EXPORTER_OTLP_ENDPOINT` environment variable.
+1. `ClassInitialize` builds an `AspireIntegrationTestHost` using the builder pattern. Mode detection happens inside `BuildAsync()` by checking the explicit `ASPIRE_INTEGRATION_TEST_MODE=apphost` marker.
 
 2. **AppHost mode** — the host reads pre-minted bearer tokens from environment variables injected by `WithNewDevJwtToken` at orchestration time (via `SharedDevJwtEnvironmentNames.GetBearerTokenName(name)`):
    - `both-user` → token with both `api-one` and `api-two` roles (used for happy-path tests against both APIs).
@@ -245,7 +246,7 @@ The `dev-jwt` resource exposes a **Generate JWT** command in the Aspire dashboar
 After generation:
 - The token is stored in user-secrets under `DevJwt:Tokens:Current`.
 - The profile's claims are persisted under `DevJwt:Profiles:{name}:*` (Subject, Expiry, Roles, Scopes, CustomClaimsJson).
-- The `dev-jwt` resource's BearerToken environment variable is updated live in the dashboard.
+- The `dev-jwt` resource's token availability status is updated live in the dashboard; the token is persisted in user-secrets.
 
 Profiles survive across AppHost restarts because they are stored in user-secrets.
 

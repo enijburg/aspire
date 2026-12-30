@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Aspire.GatewaySimulators;
+using Aspire.Hosting.DevJwt;
 
 namespace GatewaySimulation.AppHost;
 
@@ -51,6 +52,12 @@ public sealed class TestCertificates : IDisposable
             var publicKey = jwtKey.ExportParameters(false);
             File.WriteAllText(Path.Combine(result.RootDirectory, "jwt-signing.n"), Base64Url(publicKey.Modulus!));
             File.WriteAllText(Path.Combine(result.RootDirectory, "jwt-signing.e"), Base64Url(publicKey.Exponent!));
+            var devKeyFile = Path.Combine(result.RootDirectory, "dev-jwt-signing.key");
+            var fileOptions = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
+                fileOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var writer = new StreamWriter(new FileStream(devKeyFile, fileOptions)))
+                writer.Write(JwtTokenFactory.GenerateSigningKey());
             return result;
         }
         catch

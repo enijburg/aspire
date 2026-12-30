@@ -43,6 +43,9 @@ and `backend.dev.internal` for the backend). Hostname validation remains enabled
 A policy document has a `policies` root and optional inbound, backend,
 outbound and on-error sections. Only inbound policies are evaluated.
 Empty sections and an empty `base` element are allowed (no inherited scopes).
+Only matched data-plane routes execute policies; unmatched paths do not consume quota.
+HTTPS backends are mandatory unless explicitly opted into local HTTP with
+`WithInsecureHttpBackend()`.
 
 | Element | Supported behavior |
 | --- | --- |
@@ -117,6 +120,39 @@ seconds) are supported. A custom token header may contain a raw JWT.
 OpenID discovery/JWKS retrieval, encrypted JWTs, certificate entity lookup,
 and the separate validate-azure-ad-token policy are not implemented.
 
+### Shared development JWT authority
+
+Mount a private signing-key file using `WithJwtSigningKeyFile(path)`, and specify
+`<key>{{dev-jwt-signing-key}}</key>` in the issuer-signing-keys section. The
+simulator resolves this one named value at startup; it does not interpolate
+arbitrary variables. Missing or invalid keys fail closed. The file is read-only
+inside the container; its content is never included in the policy XML or AppHost
+resource configuration. Use matching issuer, audience and claim requirements.
+
+For an existing Aspire.Hosting.DevJwt authority, export the key into a private
+temporary directory:
+
+```csharp
+var authority = builder.AddSharedDevJwtAuthority();
+var privateDirectory = Directory.CreateTempSubdirectory("dev-jwt-");
+try
+{
+    var keyPath = authority.ExportSigningKeyFile(privateDirectory.FullName);
+    apim.WithJwtSigningKeyFile(keyPath);
+    await builder.Build().RunAsync();
+}
+finally
+{
+    privateDirectory.Delete(recursive: true);
+}
+```
+
+Ensure the temporary directory is private to the local developer, especially
+when relying on inherited Windows ACLs. The
+HS256 shared key permits signing as well as validation, so use only for local
+development, never production. The issued bearer token and signing key are
+no longer displayed in the authority's custom resource snapshot.
+
 ### Rate limiting
 
 Supported counter keys:
@@ -144,6 +180,13 @@ authenticated quota on failed authentication. This intentionally does not
 simulate Azure's distributed throttling approximation, subscription-scoped
 rate-limit, increment conditions, or arbitrary policy variables.
 
+## Observability
+
+Each executed policy produces an activity, execution counter and duration
+histogram under Aspire.ApiManagementSimulator.Policies. Tags contain only the
+bounded policy name, outcome and rejected response status; no token, synthetic
+key, counter key or claims are emitted by the policy telemetry.
+
 ## Build and reuse
 
 Supply the repository root as the optional `dockerBuildContext` for Aspire to
@@ -154,6 +197,9 @@ docker build -f src/Aspire.ApiManagementSimulator/Dockerfile -t aspire-api-manag
 dotnet pack src/Aspire.Hosting.ApiManagementSimulator/Aspire.Hosting.ApiManagementSimulator.csproj -c Release
 ```
 
+Package versions and default local image tags share GatewaySimulatorVersion in
+Directory.Build.props. CI builds the images, packs both hosting integrations and
+compiles an external package consumer without project references.
 No image is published by this feature. The package can be packed independently.
 Online certificate revocation is not simulated. Use actual Azure API Management
 for production conformance tests.

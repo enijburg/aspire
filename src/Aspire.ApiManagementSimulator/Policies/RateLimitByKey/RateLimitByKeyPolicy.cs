@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
-using static Aspire.ApiManagementSimulator.InboundPolicy;
+using static Aspire.ApiManagementSimulator.PolicySyntax;
 
 namespace Aspire.ApiManagementSimulator;
 

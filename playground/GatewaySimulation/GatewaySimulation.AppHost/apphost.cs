@@ -42,6 +42,7 @@ var apim = builder.AddApiManagementSimulator("apim", dockerBuildContext: root)
     .WithBackendTrust(Cert("server-ca"))
     .WithBackendClientCertificate(Cert("apim-peer"), Key("apim-peer"))
     .WithRoutePrefix("/api")
+    .WithJwtSigningKeyFile(Path.Combine(certificates, "dev-jwt-signing.key"))
     .WithPolicyFile(policyPath)
     .WaitFor(backend);
 
@@ -62,6 +63,7 @@ builder.AddDotnetProject("tests", "../GatewaySimulation.Tests/GatewaySimulation.
     .WithReference(backend.GetEndpoint("https"))
     .WithEnvironment("GatewaySimulation__CertificateDirectory", certificates)
     .WaitFor(appgw)
+    .WithEnvironment("ASPIRE_INTEGRATION_TEST_MODE", "apphost")
     .WithArgs("--settings", "test.runsettings")
     .WithExplicitStart();
 

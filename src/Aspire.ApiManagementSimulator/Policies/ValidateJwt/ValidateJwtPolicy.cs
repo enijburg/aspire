@@ -3,7 +3,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Xml.Linq;
 using Microsoft.IdentityModel.Tokens;
-using static Aspire.ApiManagementSimulator.InboundPolicy;
+using static Aspire.ApiManagementSimulator.PolicySyntax;
 
 namespace Aspire.ApiManagementSimulator;
 
@@ -30,7 +30,7 @@ internal sealed class ValidateJwtPolicy
 
     internal string? VariableName { get; }
 
-    internal static ValidateJwtPolicy Parse(XElement element)
+    internal static ValidateJwtPolicy Parse(XElement element, string? signingKeyFile = null)
     {
         Attributes(element, "header-name", "require-scheme", "require-expiration-time",
             "require-signed-tokens", "failed-validation-httpcode", "failed-validation-error-message",
@@ -122,7 +122,17 @@ internal sealed class ValidateJwtPolicy
                 }
                 else
                 {
-                    var bytes = Convert.FromBase64String(key.Value.Trim());
+                    var keyValue = key.Value.Trim();
+                    if (keyValue == "{{dev-jwt-signing-key}}")
+                    {
+                        if (string.IsNullOrWhiteSpace(signingKeyFile) || !File.Exists(signingKeyFile) ||
+                            new FileInfo(signingKeyFile).Length > 8192)
+                        {
+                            throw new InvalidOperationException("A mounted signing key file is required for the dev-jwt-signing-key named value.");
+                        }
+                        keyValue = File.ReadAllText(signingKeyFile).Trim();
+                    }
+                    var bytes = Convert.FromBase64String(keyValue);
                     if (bytes.Length < 32)
                     {
                         throw new InvalidOperationException("HS256 keys must contain at least 256 bits.");
