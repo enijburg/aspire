@@ -17,12 +17,39 @@ internal static class SyntheticPolicyFixtures
         {
             var identityKey = Key(app.Configuration["SyntheticFixture:IdentityKey"]);
             var logs = new ConcurrentDictionary<Guid, string>();
+            var partialResponses = new ConcurrentDictionary<Guid, TaskCompletionSource>();
             app.MapGet("/synthetic/large", (HttpContext http) =>
                 http.Request.Headers["X-Synthetic-Product"].ToString() == "synthetic-product" &&
                 http.Request.Headers["X-Synthetic-Api"].ToString() == "synthetic-stream-api"
                     ? Results.Text(new string('s', 1024 * 1024 + 64), "text/plain")
                     : Results.StatusCode(403));
             app.MapGet("/synthetic/fail", () => Results.StatusCode(503));
+            app.MapGet("/synthetic/partial", async (HttpContext http) =>
+            {
+                if (!Guid.TryParse(http.Request.Headers["X-Synthetic-Stream-Id"].ToString(), out var id))
+                {
+                    http.Response.StatusCode = 400;
+                    return;
+                }
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (!partialResponses.TryAdd(id, release))
+                {
+                    http.Response.StatusCode = 409;
+                    return;
+                }
+                try
+                {
+                    http.Response.ContentLength = 1024;
+                    await http.Response.WriteAsync("synthetic-partial");
+                    await http.Response.Body.FlushAsync(http.RequestAborted);
+                    await release.Task.WaitAsync(TimeSpan.FromSeconds(15), http.RequestAborted);
+                    http.Abort();
+                }
+                finally { partialResponses.TryRemove(id, out _); }
+            });
+            app.MapPost("/synthetic/partial/{id:guid}/abort", (Guid id) =>
+                partialResponses.TryGetValue(id, out var release) && release.TrySetResult()
+                    ? Results.Ok() : Results.NotFound());
             app.MapPost("/synthetic/token", (HttpContext http, JsonObject request) =>
             {
                 if (http.Request.Headers["X-Synthetic-Subscription"].ToString() != "synthetic-access" ||

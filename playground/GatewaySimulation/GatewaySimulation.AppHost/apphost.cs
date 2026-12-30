@@ -83,6 +83,7 @@ var apim = builder.AddApiManagementSimulator("apim", dockerBuildContext: root)
         backendId: "synthetic-secondary", productId: "synthetic-product")
     .WithApiOperationPolicy("synthetic-stream-api", "synthetic-stream", "GET", "/api/stream/large")
     .WithApiOperationPolicy("synthetic-stream-api", "synthetic-fail", "GET", "/api/stream/fail")
+    .WithApiOperationPolicy("synthetic-stream-api", "synthetic-partial", "GET", "/api/stream/partial")
     .WithApiOperationPolicy("synthetic-api", "synthetic-get", "GET", "/api/test")
     .WithApiOperationPolicy("synthetic-api", "synthetic-post", "POST", "/api/test")
     .WithApiOperationPolicy("synthetic-api", "synthetic-put", "PUT", "/api/synthetic/{reference}",
