@@ -1,0 +1,3 @@
+<policies>
+  <inbound><base/><include-fragment fragment-id="synthetic-fragment"/></inbound>
+</policies>

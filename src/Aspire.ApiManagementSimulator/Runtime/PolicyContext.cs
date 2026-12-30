@@ -21,6 +21,13 @@ internal sealed class PolicyContext
     internal IQueryCollection OriginalQuery { get; }
     internal RouteValueDictionary MatchedParameters { get; set; }
     internal string? OperationId { get; set; }
+    internal string? ApiId { get; set; }
+    internal string? ProductId { get; set; }
+    internal string? BackendId { get; set; }
+    internal ForwardRequestOptions? ForwardOptions { get; set; }
+    internal PolicyLocation? ForwardLocation { get; set; }
+    internal Func<Task<bool>>? OnBackendHeaders { get; set; }
+    internal PolicyLocation Location { get; set; } = new("global", "", null);
     private bool _requestCaptured;
     private bool _captureFailed;
     private PolicyRequestCaptureStream? _forwardCapture;
@@ -164,11 +171,15 @@ internal sealed class PolicyContext
 
     internal string? Metadata(string name) =>
         name == "Operation" && OperationId is not null ? OperationId :
+        name == "Api" && ApiId is not null ? ApiId :
+        name == "Product" && ApiId is not null ? ProductId :
         Settings.Options.PolicyMetadata.TryGetValue(name, out var value) ? value : null;
 }
 
 internal sealed record ValidatedPolicyJwt(System.Security.Claims.ClaimsPrincipal Principal);
-internal sealed record PolicyError(string Source, string Reason, string Message, string Section);
+internal sealed record PolicyLocation(string Scope, string Path, string? Id);
+internal sealed record PolicyError(string Source, string Reason, string Message, string Section,
+    string Scope, string Path, string? PolicyId);
 internal sealed record PolicyBody(byte[] Bytes)
 {
     internal static PolicyBody FromText(string text)

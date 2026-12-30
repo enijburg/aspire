@@ -16,6 +16,13 @@ internal sealed class PolicyExpressions(PolicySettings settings)
 {
     private HashSet<string> _localNames = new(StringComparer.Ordinal);
     private bool _requiresRequestBody;
+    private bool _requiresResponseBody;
+    internal bool TakeResponseBodyRequirement()
+    {
+        var result = _requiresResponseBody;
+        _requiresResponseBody = false;
+        return result;
+    }
     internal bool TakeRequestBodyRequirement()
     {
         var result = _requiresRequestBody;
@@ -48,6 +55,7 @@ internal sealed class PolicyExpressions(PolicySettings settings)
             throw Unsupported();
         var members = MemberNames(syntax);
         if (members.Contains("Request") && members.Contains("Body")) _requiresRequestBody = true;
+        if (members.Contains("Response") && members.Contains("Body")) _requiresResponseBody = true;
         if (forbidRequestHeaderReads && members.Contains("Request") && members.Contains("Headers"))
             throw new InvalidOperationException("Direct request header reads require trusted identity mapping.");
         _localNames = syntax.DescendantNodes().OfType<VariableDeclaratorSyntax>()
@@ -405,7 +413,7 @@ internal sealed class PolicyExpressions(PolicySettings settings)
             "RequestId" or "Timestamp" or "Elapsed" or "LastError" or "Headers" or "Body" or "Method" or "OriginalUrl" or
             "Url" or "IpAddress" or "MatchedParameters" or "Path" or "Query" or "StatusCode" or "Id" or "TotalMilliseconds" or
             "UtcNow" or "Ordinal" or "OrdinalIgnoreCase" or "Json" or "Formatting" or "Indented" or
-            "Source" or "Reason" or "Message" or "Section" or "Claims"))
+            "Source" or "Reason" or "Message" or "Section" or "Scope" or "PolicyId" or "Claims"))
             throw Unsupported();
     }
 
@@ -447,6 +455,9 @@ internal sealed class PolicyExpressions(PolicySettings settings)
         (PolicyError error, "Reason") => error.Reason,
         (PolicyError error, "Message") => error.Message,
         (PolicyError error, "Section") => error.Section,
+        (PolicyError error, "Scope") => error.Scope,
+        (PolicyError error, "Path") => error.Path,
+        (PolicyError error, "PolicyId") => error.PolicyId,
         _ => throw Unsupported()
     };
 

@@ -1,0 +1,28 @@
+<policies>
+  <inbound>
+    <base/>
+    <set-header name="X-Synthetic-Api"><value>@(context.Api.Id)</value></set-header>
+    <choose>
+      <when condition='@(context.Operation.Id == "synthetic-fail")'>
+        <rewrite-uri template="/synthetic/fail" copy-unmatched-params="false"/>
+      </when>
+      <when condition='@(context.Operation.Id == "synthetic-partial")'>
+        <rewrite-uri template="/synthetic/partial" copy-unmatched-params="false"/>
+      </when>
+      <otherwise><rewrite-uri template="/synthetic/large" copy-unmatched-params="false"/></otherwise>
+    </choose>
+  </inbound>
+  <backend><base/><forward-request id="synthetic-forward" timeout="10" fail-on-error-status-code="true" buffer-response="false"/></backend>
+  <outbound>
+    <set-header name="X-Synthetic-Stream"><value>@(context.Api.Id)</value></set-header>
+    <choose>
+      <when condition='@(context.Operation.Id == "synthetic-partial")'>
+        <set-header name="X-Policy-Request-Id"><value>@(context.RequestId.ToString())</value></set-header>
+      </when>
+    </choose>
+  </outbound>
+  <on-error>
+    <base/>
+    <set-header name="X-Synthetic-Failure"><value>@(context.LastError.PolicyId)</value></set-header>
+  </on-error>
+</policies>

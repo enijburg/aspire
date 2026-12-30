@@ -5,7 +5,7 @@ InboundPolicy? policy = null;
 PolicyServices? services = null;
 try
 {
-    await GatewayRuntime.RunAsync(args,
+    await GatewayRuntime.RunDirectAsync(args,
         options =>
         {
             services = new PolicyServices(options, TimeProvider.System);
@@ -32,10 +32,12 @@ try
                 throw new InvalidOperationException("Invalid synthetic key allowlist.");
             }
         },
-        (app, options) =>
+        (options, forwarder, client, logger) =>
         {
+            var executor = new BackendExecutor(options, forwarder, client);
+            foreach (var description in policy!.Describe()) PolicyStartupLog.EffectivePolicy(logger, description);
             var allowed = options.AllowedSyntheticKeys?.Split(',').ToHashSet(StringComparer.Ordinal);
-            app.Use(async (context, next) =>
+            return async context =>
             {
                 if (options.SyntheticKeyHeader is { } header)
                 {
@@ -48,11 +50,18 @@ try
                     }
                 }
 
-                await policy!.ExecuteAsync(context, () => next(context));
-            });
+                await policy!.ExecuteAsync(context, () => executor.ForwardAsync(context), supportsResponseHook: true);
+            };
         }, PolicyPipeline.TelemetryName);
 }
 finally
 {
     if (services is not null) await services.DisposeAsync();
+}
+
+
+internal static partial class PolicyStartupLog
+{
+    [LoggerMessage(EventId = 100, Level = LogLevel.Information, Message = "Effective policy: {PolicyDescription}")]
+    internal static partial void EffectivePolicy(ILogger logger, string policyDescription);
 }

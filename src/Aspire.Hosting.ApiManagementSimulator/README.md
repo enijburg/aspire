@@ -44,7 +44,7 @@ A policy document has a `policies` root and optional inbound, backend,
 outbound and on-error sections. All four stages are supported; a normal backend
 response (including HTTP errors) executes outbound policies, whereas transport and
 policy-execution failures enter on-error. A short-circuit return-response skips the
-remaining stages. Empty sections and an empty `base` element are allowed (no inherited scopes).
+remaining stages. Empty sections and an empty `base` element are allowed; child scopes inherit as documented below.
 Only matched data-plane routes execute policies; unmatched paths do not consume quota.
 HTTPS backends are mandatory unless explicitly opted into local HTTP with
 `WithInsecureHttpBackend()`.
@@ -60,7 +60,10 @@ HTTPS backends are mandatory unless explicitly opted into local HTTP with
 | send-request | Explicit allowlisted secondary HTTP request; typed response variable, timeout and ignore-error |
 | send-one-way-request | Bounded asynchronous HTTP request queue with delivery metrics |
 | authentication-managed-identity | Explicitly configured local signed development token for an allowed audience |
-| set-backend-service | A single static base-url, before other inbound policies; must agree with an explicit backend |
+| set-backend-service | Legacy static base-url, or allowlisted named backend selection in inbound/backend |
+| forward-request | Terminal backend step supporting static timeout, fail-on-error-status-code and response buffering preference |
+| include-fragment | Startup expansion of registered local XML fragments |
+| validate-content | Bounded local JSON validation |
 | rewrite-uri | Literal path with optional query retention, no templates |
 | return-response | Early response with optional literal status, headers and expression/literal body |
 | validate-jwt | Signed JWT, explicit trusted signing keys, issuer, audience, lifetime, required claims and validated token variable |
@@ -69,7 +72,7 @@ HTTPS backends are mandatory unless explicitly opted into local HTTP with
 Unsupported elements, attributes, expressions and protected header rewrites fail
 configuration rather than being ignored. The simulator does not implement the
 full APIM policy engine, unrestricted C# execution, subscription management,
-or multiple APIs/backends.
+or actual cloud identities.
 
 ### Mapping the authenticated identity to a backend header
 
@@ -270,7 +273,7 @@ is lazy: only a reached body-dependent expression, copy-mode request or content
 validation reads the body. Earlier rejections and unselected branches do not
 read it. Possible post-forward body access uses a bounded capture stream;
 an overflow is reported only if the captured body is actually requested.
-Response capture occurs only with nonempty outbound/on-error stages. Body capture and
+Header/status-only outbound policies run before YARP streams the backend body, suppressing the body for 204 or 304. Body-dependent or body-mutating outbound policies and explicitly buffered forwards use the bounded response buffer. Error handling buffers only rejected responses; a transport failure after response start aborts the connection. Body capture and
 secondary response bodies are limited to 1 MiB. Streaming responses, upgrades,
 trailers, compressed-body decoding and arbitrary JSON/JObject methods are not
 a supported conformance surface. Inbound-only policies without body access
@@ -296,8 +299,7 @@ A missing operation section inherits the global section; explicit inbound and
 backend sections must begin with base when the parent contains policies. Outbound
 and on-error can explicitly position base or omit it. Inherited policies reuse
 their compiled instances, including rate-limit state. This deliberately
-restricted inheritance protects common ingress controls. Only the global
-configuration chooses the static backend.
+restricted inheritance protects common ingress controls. The legacy static base-url is global; named backends can be selected in API configuration or by policy.
 
 A policy rejection (including JWT, required-header, quota and content checks)
 runs on-error once with sanitized LastError. A deliberate return-response
@@ -308,6 +310,59 @@ the original rejection and its authentication/rate-limit headers.
 Schema pointers are evaluated within the registered document resource; selecting
 or traversing an embedded schema resource with its own identifier or dialect is
 rejected rather than incorrectly resolving relative references.
+
+## API, product and fragment composition
+
+```csharp
+apim.WithNamedBackend("synthetic-secondary", secondary.GetEndpoint("https"))
+    .WithPolicyFragment("synthetic-fragment", "synthetic-fragment.xml")
+    .WithProductPolicy("synthetic-product", "synthetic-product.xml")
+    .WithApiPolicy("synthetic-api", "/api/synthetic", "synthetic-api.xml",
+        backendId: "synthetic-secondary", productId: "synthetic-product")
+    .WithApiOperationPolicy("synthetic-api", "synthetic-read", "GET",
+        "/api/synthetic/{reference}");
+```
+
+The existing WithBackend default remains required. Named destinations are explicitly
+registered and use the same validated TLS settings as the default. A literal or
+restricted expression backend-id is resolved only against this registry, never
+against a caller-supplied URL. The optional API backend is the request default;
+an executed named backend policy overrides it.
+
+API registrations require explicit method/path operations within their prefix.
+Operation IDs are unique across the simulator. The effective hierarchy is global,
+optional product, API, operation. A product is explicitly attached to an API as
+synthetic configuration, not inferred from a header or subscription key.
+Existing single-global-policy/operation configurations remain valid without an API
+registry. Missing child sections inherit; explicit inbound/backend sections must
+start with base when a parent is nonempty. Outbound/on-error can position or omit
+base. Shared parent policy instances retain their state.
+
+Fragments have a fragment XML root and are inserted using include-fragment with
+a literal fragment-id. Unknown/cyclic references, excessive expansion, scope
+sections and base inside fragments fail startup. Effective policy names, scopes
+and identifiers are logged at startup without expression values or payloads.
+A leaf policy can declare a bounded id; LastError exposes Scope, Path and PolicyId
+along with the existing sanitized error metadata.
+
+```xml
+<backend>
+  <base />
+  <forward-request id="synthetic-forward" timeout="10"
+                   fail-on-error-status-code="true" buffer-response="false" />
+</backend>
+```
+
+The terminal backend forward step selects timeout and error handling; implicit
+forwarding remains the compatibility default when absent. Timeout is a YARP
+activity timeout, not exact Azure response-header timeout parity. Backend status
+failures retain the status and execute on-error once. Explicit buffer-response=true
+forces bounded buffering; false allows streaming where safe, but body-reading
+or mutating outbound policies still buffer. Inheritance cannot append backend
+steps after a terminal forward. Request replay, retry, backend pools and
+per-backend TLS settings are deferred. The simulator preserves the original
+matched public path for context and uses the rewritten path for forwarding.
+No Azure product/subscription management or live control plane is introduced.
 
 ## Synthetic secondary requests
 

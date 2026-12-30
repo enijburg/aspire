@@ -46,6 +46,17 @@ internal sealed class PolicyOperationResolver
         _operations.Sort((a, b) => b.Specificity.CompareTo(a.Specificity));
     }
 
+    internal static bool ValidPrefix(string prefix, string parent)
+    {
+        if (Split(prefix) is null || prefix.Contains('{') || prefix.Contains('}')) return false;
+        var normalized = parent.TrimEnd('/');
+        return normalized.Length == 0 || prefix.Equals(normalized, StringComparison.OrdinalIgnoreCase) ||
+            prefix.StartsWith(normalized + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal IEnumerable<string> Describe() => _operations.SelectMany(operation =>
+        operation.Pipelines.Select(pair => $"operation:{operation.Id}/{pair.Key}: {pair.Value.Describe()}"));
+
     internal Match? Resolve(HttpRequest request)
     {
         var segments = Split(request.Path.Value ?? "");

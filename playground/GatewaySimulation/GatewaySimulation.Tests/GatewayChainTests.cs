@@ -437,6 +437,62 @@ public sealed class GatewayChainTests
         Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task NamedBackend_ComposedScopes_StreamLargeResponse()
+    {
+        using var response = await SendAsync("alpha", path: "/api/stream/large");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("synthetic-stream-api", response.Headers.GetValues("X-Synthetic-Stream").Single());
+        Assert.AreEqual(1024 * 1024 + 64, (await response.Content.ReadAsByteArrayAsync()).Length);
+    }
+
+    [TracedTestMethod(HttpStatusCode.ServiceUnavailable)]
+    public async Task ExplicitForward_BackendErrorInvokesScopedErrorPolicy()
+    {
+        using var response = await SendAsync("alpha", path: "/api/stream/fail");
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.AreEqual("synthetic-forward", response.Headers.GetValues("X-Synthetic-Failure").Single());
+        var log = await ReadLogAsync(response);
+        Assert.AreEqual("BackendErrorStatus", log["reason"]?.ToString());
+    }
+
+    [TracedTestMethod(HttpStatusCode.OK)]
+    public async Task PartialBackendResponse_AbortsWithoutRunningOnError()
+    {
+        var id = Guid.NewGuid();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var client = _host!.CreateClient("alpha");
+        using var fixture = _host.CreateClient("policy-fixtures");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/stream/partial");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken());
+        request.Headers.Add("X-Test-Mode", "allowed");
+        request.Headers.Add("X-Synthetic-Stream-Id", id.ToString());
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        TestActivityScope.ReportStatusCode(response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("synthetic-stream-api", response.Headers.GetValues("X-Synthetic-Stream").Single());
+        Assert.IsFalse(response.Headers.Contains("X-Synthetic-Failure"));
+        var requestId = response.Headers.GetValues("X-Policy-Request-Id").Single();
+        await using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
+        var prefix = new byte["synthetic-partial".Length];
+        await body.ReadExactlyAsync(prefix, timeout.Token);
+        Assert.AreEqual("synthetic-partial", System.Text.Encoding.UTF8.GetString(prefix));
+
+        using var release = await fixture.PostAsync($"/synthetic/partial/{id}/abort", null, timeout.Token);
+        Assert.AreEqual(HttpStatusCode.OK, release.StatusCode);
+        await Assert.ThrowsAsync<IOException>(async () =>
+            await body.CopyToAsync(Stream.Null, timeout.Token));
+
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            using var log = await fixture.GetAsync("/synthetic/logs/" + requestId, timeout.Token);
+            Assert.AreEqual(HttpStatusCode.NotFound, log.StatusCode);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), timeout.Token);
+        }
+    }
+
     private static async Task<HttpResponseMessage> SendExchangeAsync(string scenario, string? body,
         string query = "", string access = "synthetic-access")
     {

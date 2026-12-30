@@ -140,3 +140,12 @@ own JSON body, maps the matched synthetic reference into a backend header and
 rewrites to the fictional backend endpoint. Tests assert valid/invalid content,
 unmatched methods, original matched parameters, and error-stage execution.
 The original validation scenario remains available for compatibility.
+
+
+### Composition and forwarding qualification
+
+Synthetic API and product policies inherit the global policy, and a mounted
+fragment supplies a product header. A second API selects the named fixture
+backend and explicitly configures forward-request. Its header-only outbound
+policy streams a response larger than the normal policy capture limit.
+A separate backend error exercises scoped on-error and LastError.PolicyId.
