@@ -1,0 +1,41 @@
+{
+  "rules": [
+    {
+      "sequence": 10,
+      "requestHeaders": {
+        "X-Synthetic-Verification": "{var_client_certificate_verification}",
+        "X-Synthetic-Subject": "{var_client_certificate_subject}"
+      }
+    },
+    {
+      "sequence": 20,
+      "conditions": [
+        {
+          "variable": "var_client_certificate_subject",
+          "pattern": "(synthetic-[a-z]+)"
+        }
+      ],
+      "requestHeaders": {
+        "X-Synthetic-Certificate-Key": "{var_client_certificate_subject_1}"
+      }
+    },
+    {
+      "sequence": 30,
+      "conditions": [
+        { "variable": "var_uri_path", "pattern": "^/switch$" }
+      ],
+      "path": "/secondary/rewritten",
+      "query": "synthetic=rewritten",
+      "reevaluatePathMap": true
+    },
+    {
+      "sequence": 40,
+      "conditions": [
+        { "variable": "http_resp_X-Synthetic-Response", "pattern": "^synthetic-origin$" }
+      ],
+      "responseHeaders": {
+        "X-Synthetic-Response": "synthetic-rewritten"
+      }
+    }
+  ]
+}

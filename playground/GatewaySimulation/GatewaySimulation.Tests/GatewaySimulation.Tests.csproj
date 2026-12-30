@@ -16,6 +16,7 @@
     <ProjectReference Include="../../../src/Aspire.Testing.MSTest/Aspire.Testing.MSTest.csproj" />
     <ProjectReference Include="../../../src/Aspire.Hosting.DevJwt/Aspire.Hosting.DevJwt.csproj" />
     <ProjectReference Include="../../../src/Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
+    <ProjectReference Include="../../../src/Aspire.ApplicationGatewaySimulator/Aspire.ApplicationGatewaySimulator.csproj" />
     <ProjectReference Include="../../../src/Aspire.ApiManagementSimulator/Aspire.ApiManagementSimulator.csproj" />
     <ProjectReference Include="../GatewaySimulation.AppHost/GatewaySimulation.AppHost.csproj" IsAspireProjectResource="false" />
   </ItemGroup>

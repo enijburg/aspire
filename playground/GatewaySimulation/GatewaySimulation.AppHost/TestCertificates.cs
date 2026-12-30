@@ -27,7 +27,7 @@ public sealed class TestCertificates : IDisposable
             using var peerCa = CreateCa("peer-ca", now, result.RootDirectory);
             using var otherCa = CreateCa("other-ca", now, result.RootDirectory);
 
-            foreach (var name in new[] { "appgw", "apim", "backend", "policy-fixtures" })
+            foreach (var name in new[] { "appgw", "apim", "backend", "policy-fixtures", "appgw-v2" })
             {
                 CreateLeaf(result.RootDirectory, name, serverCa, now, server: true);
             }
@@ -124,6 +124,11 @@ public sealed class TestCertificates : IDisposable
             // Aspire resolves container-to-container endpoints using this DNS name.
             san.AddDnsName($"{name}.dev.internal");
             san.AddDnsName("localhost");
+            if (name == "appgw-v2")
+            {
+                san.AddDnsName("strict.synthetic.test");
+                san.AddDnsName("pass.synthetic.test");
+            }
             san.AddIpAddress(IPAddress.Loopback);
             san.AddIpAddress(IPAddress.IPv6Loopback);
             request.CertificateExtensions.Add(san.Build());
