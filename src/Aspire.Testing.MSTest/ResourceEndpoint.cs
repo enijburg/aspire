@@ -18,4 +18,16 @@ namespace Aspire.Testing.MSTest;
 public sealed record ResourceEndpoint(
     string Name,
     string SchemePreference = "https+http",
-    string? EndpointName = null);
+    string? EndpointName = null)
+{
+    /// <summary>Optional distinct named client for this resource.</summary>
+    public string? ClientName { get; init; }
+
+    /// <summary>Optional primary message handler, including certificate and trust configuration.</summary>
+    public Func<HttpMessageHandler>? HandlerFactory { get; init; }
+
+    /// <summary>Explicit local-development certificate validation bypass for this client only.</summary>
+    public bool AllowInsecureDevelopmentCertificate { get; init; }
+
+    internal string EffectiveClientName => ClientName ?? Name;
+}

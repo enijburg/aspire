@@ -16,9 +16,19 @@
     <Project Path="playground/JwtAuth/JwtAuth.ServiceDefaults/JwtAuth.ServiceDefaults.csproj" />
     <Project Path="playground/JwtAuth/JwtAuth.Tests/JwtAuth.Tests.csproj" />
   </Folder>
+  <Folder Name="/playground/GatewaySimulation/">
+    <Project Path="playground/GatewaySimulation/GatewaySimulation.AppHost/GatewaySimulation.AppHost.csproj" />
+    <Project Path="playground/GatewaySimulation/GatewaySimulation.Api/GatewaySimulation.Api.csproj" />
+    <Project Path="playground/GatewaySimulation/GatewaySimulation.Tests/GatewaySimulation.Tests.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Aspire.Hosting.Groups/Aspire.Hosting.Groups.csproj" />
     <Project Path="src/Aspire.Hosting.DevJwt/Aspire.Hosting.DevJwt.csproj" />
     <Project Path="src/Aspire.Testing.MSTest/Aspire.Testing.MSTest.csproj" />
+    <Project Path="src/Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
+    <Project Path="src/Aspire.ApplicationGatewaySimulator/Aspire.ApplicationGatewaySimulator.csproj" />
+    <Project Path="src/Aspire.ApiManagementSimulator/Aspire.ApiManagementSimulator.csproj" />
+    <Project Path="src/Aspire.Hosting.ApplicationGatewaySimulator/Aspire.Hosting.ApplicationGatewaySimulator.csproj" />
+    <Project Path="src/Aspire.Hosting.ApiManagementSimulator/Aspire.Hosting.ApiManagementSimulator.csproj" />
   </Folder>
 </Solution>

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <EnableMSTestRunner>true</EnableMSTestRunner>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MSTest" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
+    <PackageReference Include="Microsoft.Extensions.ServiceDiscovery" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <ProjectReference Include="../../../src/Aspire.Testing.MSTest/Aspire.Testing.MSTest.csproj" />
+    <ProjectReference Include="../../../src/Aspire.Hosting.DevJwt/Aspire.Hosting.DevJwt.csproj" />
+    <ProjectReference Include="../../../src/Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
+    <ProjectReference Include="../../../src/Aspire.ApiManagementSimulator/Aspire.ApiManagementSimulator.csproj" />
+    <ProjectReference Include="../GatewaySimulation.AppHost/GatewaySimulation.AppHost.csproj" IsAspireProjectResource="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <None Include="test.runsettings" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

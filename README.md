@@ -15,6 +15,22 @@ dotnet build Aspire.slnx --no-restore
 dotnet test --solution Aspire.slnx --no-build
 ```
 
+## Gateway simulators
+
+Two independent, development-only hosting integrations provide a local YARP-based gateway
+data plane, including optional mutual TLS, certificate-derived synthetic test identities,
+and a deliberately limited API policy subset:
+
+- [Aspire.Hosting.ApplicationGatewaySimulator](src/Aspire.Hosting.ApplicationGatewaySimulator/README.md)
+- [Aspire.Hosting.ApiManagementSimulator](src/Aspire.Hosting.ApiManagementSimulator/README.md)
+- [GatewaySimulation playground](playground/GatewaySimulation/README.md)
+
+The playground builds the three container images from source, creates fresh test
+certificates and runs the same MSTest tests inside or outside Aspire. Docker is
+required for the gateway playground and its integration tests. No Azure resource or
+production credential is required. These are behavioral test simulators, not Azure
+service replacements.
+
 ## Aspire.Testing.MSTest
 
 A reusable library providing `AspireIntegrationTestHost` — an `IHost` implementation with a fluent builder API for Aspire integration tests. It supports dual-mode execution:
@@ -46,10 +62,11 @@ await testHost.DisposeAsync();
 Key features:
 - Implements `IHost` and `IAsyncDisposable` for standard compatibility
 - Fluent builder via `AspireIntegrationTestHost.CreateBuilder()`
-- Automatic mode detection (checks `OTEL_EXPORTER_OTLP_ENDPOINT` by default)
+- Explicit ownership marker (`ASPIRE_INTEGRATION_TEST_MODE=apphost` on the test resource), or explicit execution mode
 - Named `HttpClient` registration with service-discovery or direct endpoint resolution
 - OpenTelemetry activity source registration for test span visibility
-- Dev-cert bypass for HTTPS endpoints with self-signed certificates
+- Certificate validation by default; per-client explicit development certificate opt-in
+- Cancellable standalone startup with a configurable timeout
 - Startup log buffering with `FlushStartupLog()` for proper test output attribution
 
 ### After startup

@@ -1,0 +1,10 @@
+**/bin
+**/obj
+.git
+.vs
+**/.vs
+**/*.pfx
+**/*.key
+**/*.pem
+**/TestResults
+**/artifacts
