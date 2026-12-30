@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Security.Claims;
@@ -76,6 +77,56 @@ public sealed class JwtAndRateLimitPolicyTests
         Assert.AreEqual("Bearer", context.Response.Headers.WWWAuthenticate.ToString());
         // A rejected token cannot use up the authenticated client's allowance.
         Assert.IsTrue(await policy.ApplyAsync(Context(Token(key))));
+    }
+
+    [TestMethod]
+    public async Task MountedSigningKey_ValidatesAndMissingOrInvalidFileFailsClosed()
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        using var config = new TemporaryPolicy(Jwt(key)
+            .Replace(Convert.ToBase64String(key), "{{dev-jwt-signing-key}}", StringComparison.Ordinal));
+        var keyFile = Path.Combine(Path.GetDirectoryName(config.Path)!, "key");
+        Assert.ThrowsExactly<InvalidOperationException>(() => InboundPolicy.Load(config.Path, null));
+        Assert.ThrowsExactly<InvalidOperationException>(() => InboundPolicy.Load(config.Path, null, signingKeyFile: keyFile));
+        File.WriteAllText(keyFile, "invalid");
+        Assert.ThrowsExactly<InvalidOperationException>(() => InboundPolicy.Load(config.Path, null, signingKeyFile: keyFile));
+        File.WriteAllText(keyFile, Convert.ToBase64String(key));
+        var policy = InboundPolicy.Load(config.Path, null, signingKeyFile: keyFile);
+        Assert.IsTrue(await policy.ApplyAsync(Context(Token(key))));
+        Assert.IsFalse(await policy.ApplyAsync(Context(Token(RandomNumberGenerator.GetBytes(32)))));
+    }
+
+    [TestMethod]
+    public async Task PolicyActivity_ContainsOnlyBoundedMetadata()
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        using var config = new TemporaryPolicy(Jwt(key));
+        using var parent = new Activity("policy-test").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var activities = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == PolicyPipeline.TelemetryName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.ParentSpanId == parent.SpanId)
+                    activities.Add(activity);
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+        var policy = InboundPolicy.Load(config.Path, null);
+        Assert.IsTrue(await policy.ApplyAsync(Context(Token(key, subject: "private-subject"))));
+        Assert.IsFalse(await policy.ApplyAsync(Context("malformed-token")));
+        Assert.HasCount(2, activities);
+        CollectionAssert.AreEquivalent(
+            new[] { "continue", "reject" },
+            activities.Select(activity => activity.GetTagItem("apim.policy.outcome") as string).ToArray());
+        foreach (var activity in activities)
+        {
+            Assert.AreEqual("validate-jwt", activity.GetTagItem("apim.policy.name"));
+            Assert.IsTrue(activity.TagObjects.All(tag => tag.Key is
+                "apim.policy.name" or "apim.policy.outcome" or "http.response.status_code"));
+        }
     }
 
     [TestMethod]

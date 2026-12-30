@@ -62,10 +62,11 @@ await testHost.DisposeAsync();
 Key features:
 - Implements `IHost` and `IAsyncDisposable` for standard compatibility
 - Fluent builder via `AspireIntegrationTestHost.CreateBuilder()`
-- Automatic mode detection (checks `OTEL_EXPORTER_OTLP_ENDPOINT` by default)
+- Explicit ownership marker (`ASPIRE_INTEGRATION_TEST_MODE=apphost` on the test resource), or explicit execution mode
 - Named `HttpClient` registration with service-discovery or direct endpoint resolution
 - OpenTelemetry activity source registration for test span visibility
-- Dev-cert bypass for HTTPS endpoints with self-signed certificates
+- Certificate validation by default; per-client explicit development certificate opt-in
+- Cancellable standalone startup with a configurable timeout
 - Startup log buffering with `FlushStartupLog()` for proper test output attribution
 
 ### After startup

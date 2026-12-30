@@ -144,21 +144,37 @@ public sealed class AspireIntegrationTestHost : IHost, IAsyncDisposable
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        if (_started)
+        try
         {
-            await StopAsync();
+            if (_started)
+            {
+                await StopAsync();
+            }
         }
-
-        _host?.Dispose();
-        _host = null;
-
-        if (_app is not null)
+        finally
         {
-            await _app.DisposeAsync();
-            _app = null;
+            try
+            {
+                _host?.Dispose();
+            }
+            finally
+            {
+                _host = null;
+                try
+                {
+                    if (_app is not null)
+                    {
+                        await _app.DisposeAsync();
+                    }
+                }
+                finally
+                {
+                    _app = null;
+                    _standaloneLoggerFactory?.Dispose();
+                    _standaloneLoggerFactory = null;
+                }
+            }
         }
-
-        _standaloneLoggerFactory?.Dispose();
     }
 
     // ─── Internal build logic (called by AspireIntegrationTestHostBuilder) ───
