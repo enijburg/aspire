@@ -1,6 +1,8 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.WebSockets;
+using System.Text.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Net.Http.Json;
@@ -25,6 +27,7 @@ public sealed class GatewayChainTests
     private static AspireIntegrationTestHost? _host;
     private static string? _jwtKeyPath;
     private static string? _devJwtKeyPath;
+    private static string? _membershipFilePath;
     private static X509Certificate2Collection _roots = [];
     private static readonly Dictionary<string, X509Certificate2> Clients = new(StringComparer.Ordinal);
 
@@ -40,6 +43,7 @@ public sealed class GatewayChainTests
 
         _jwtKeyPath = Path.Combine(certificateDirectory, "jwt-signing.key");
         _devJwtKeyPath = Path.Combine(certificateDirectory, "dev-jwt-signing.key");
+        _membershipFilePath = Path.Combine(certificateDirectory, "synthetic-membership", "members.json");
 
         string Cert(string name) => Path.Combine(certificateDirectory, name + ".pem");
         string Key(string name) => Path.Combine(certificateDirectory, name + ".key");
@@ -73,6 +77,9 @@ public sealed class GatewayChainTests
             .WithResourceClient("policy-fixtures", "policy-fixtures", () => Handler("apim-peer"))
             .WithResourceClient("v2-alpha", "appgw-v2", () => Handler("alpha"))
             .WithResourceClient("v2-anonymous", "appgw-v2", () => Handler(null))
+            .WithResourceClient("v2-beta", "appgw-v2", () => Handler("beta"))
+            .WithResourceClient("v2-http", "appgw-v2", () => Handler(null),
+                schemePreference: "http", endpointName: "redirect-http")
             .WithResourceClient("v2-a", "synthetic-gateway-a", () => Handler(null))
             .WithResourceClient("v2-b", "synthetic-gateway-b", () => Handler(null))
             .WithResourceClient("apim-health", "apim", () => new HttpClientHandler { UseProxy = false },
@@ -577,6 +584,13 @@ public sealed class GatewayChainTests
             using var downB = await b.PutAsync("/synthetic-health/0", null);
             Assert.AreEqual(HttpStatusCode.NoContent, downB.StatusCode);
             await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/secondary/ready", HttpStatusCode.BadGateway);
+            using var strictError = await SendV2Async("v2-alpha", "strict.synthetic.test", "/secondary/ready");
+            Assert.AreEqual(HttpStatusCode.BadGateway, strictError.StatusCode);
+            Assert.AreEqual("text/html", strictError.Content.Headers.ContentType?.MediaType);
+            StringAssert.Contains(await strictError.Content.ReadAsStringAsync(), "Synthetic strict listener error.");
+            using var globalError = await SendV2Async("v2-anonymous", "pass.synthetic.test", "/secondary/ready");
+            Assert.AreEqual(HttpStatusCode.BadGateway, globalError.StatusCode);
+            StringAssert.Contains(await globalError.Content.ReadAsStringAsync(), "Synthetic global gateway error.");
             using var healthy = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready");
             Assert.AreEqual(HttpStatusCode.OK, healthy.StatusCode);
             var body = await healthy.Content.ReadFromJsonAsync<JsonObject>();
@@ -596,6 +610,143 @@ public sealed class GatewayChainTests
         }
     }
 
+    [TracedTestMethod]
+    public async Task GatewayV2_ListenerAndPathRedirectsNeverContactBackend()
+    {
+        using var secure = await SendV2Async("v2-http", "strict.synthetic.test", "/sample?x=1");
+        Assert.AreEqual(HttpStatusCode.MovedPermanently, secure.StatusCode);
+        Assert.AreEqual("https://strict.synthetic.test:8443/sample?x=1", secure.Headers.Location?.AbsoluteUri);
+        using var internalRedirect = await SendV2Async("v2-alpha", "strict.synthetic.test", "/redirect/page?x=1");
+        Assert.AreEqual(HttpStatusCode.TemporaryRedirect, internalRedirect.StatusCode);
+        Assert.AreEqual("https://pass.synthetic.test:8443/redirect/page", internalRedirect.Headers.Location?.AbsoluteUri);
+        using var external = await SendV2Async("v2-alpha", "strict.synthetic.test", "/external/item?q=synthetic");
+        Assert.AreEqual(HttpStatusCode.Found, external.StatusCode);
+        Assert.AreEqual("https://redirect.synthetic.test/base/external/item?fixed=1&q=synthetic", external.Headers.Location?.AbsoluteUri);
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_Http2FrontendUsesHttp11Backend()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var response = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready", version: HttpVersion.Version20);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual(HttpVersion.Version20, response.Version);
+        var body = await response.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.AreEqual("HTTP/1.1", body?["protocol"]?.ToString());
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_WebSocketEchoTraversesGateway()
+    {
+        await WaitForV2Async("v2-anonymous", "pass.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var client = _host!.CreateClient("v2-anonymous");
+        using var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("Host", "pass.synthetic.test");
+        socket.Options.HttpVersion = HttpVersion.Version11;
+        socket.Options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var address = new UriBuilder(client.BaseAddress!) { Scheme = "wss", Path = "/synthetic-ws" }.Uri;
+        await socket.ConnectAsync(address, client, timeout.Token);
+        var payload = "synthetic-echo"u8.ToArray();
+        await socket.SendAsync(payload.AsMemory(), WebSocketMessageType.Text, true, timeout.Token);
+        var received = new byte[128];
+        var frame = await socket.ReceiveAsync(received.AsMemory(), timeout.Token);
+        Assert.AreEqual(WebSocketMessageType.Text, frame.MessageType);
+        Assert.IsTrue(frame.EndOfMessage);
+        CollectionAssert.AreEqual(payload, received[..frame.Count]);
+        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "synthetic-close", timeout.Token);
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_AffinityAndDrainExpiry()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var initial = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready");
+        var cookie = AffinityCookie(initial);
+        var cookies = initial.Headers.GetValues("Set-Cookie").ToArray();
+        Assert.IsTrue(cookies.Any(value => value.StartsWith("ApplicationGatewayAffinityCORS=", StringComparison.Ordinal) &&
+            value.Contains("samesite=none", StringComparison.OrdinalIgnoreCase) && value.Contains("secure", StringComparison.OrdinalIgnoreCase)));
+        var instance = (await initial.Content.ReadFromJsonAsync<JsonObject>())!["instance"]!.ToString();
+        var member = instance == "synthetic-a" ? "a" : "b";
+        var other = member == "a" ? "synthetic-b" : "synthetic-a";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        for (var index = 0; index < 3; index++)
+        {
+            using var sticky = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready", timeout.Token, cookie);
+            Assert.AreEqual(instance, (await sticky.Content.ReadFromJsonAsync<JsonObject>(timeout.Token))?["instance"]?.ToString());
+        }
+        try
+        {
+            using var client = _host!.CreateClient("v2-alpha");
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/synthetic-drain-stream");
+            request.Headers.Host = "strict.synthetic.test";
+            request.Headers.Add("Cookie", cookie);
+            using var streamResponse = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            Assert.AreEqual(HttpStatusCode.OK, streamResponse.StatusCode);
+            using var reader = new StreamReader(await streamResponse.Content.ReadAsStreamAsync(timeout.Token));
+            var first = new char["synthetic-start".Length];
+            Assert.AreEqual(first.Length, await reader.ReadBlockAsync(first.AsMemory(), timeout.Token));
+            Assert.AreEqual("synthetic-start", new string(first));
+            WriteMembers(new Dictionary<string, string[]> { ["primary"] = [member] });
+            // Wait for membership polling, then prove all new unbound traffic uses the other member.
+            await Task.Delay(TimeSpan.FromSeconds(1), timeout.Token);
+            for (var index = 0; index < 4; index++)
+            {
+                using var unbound = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready", timeout.Token);
+                Assert.AreEqual(other, (await unbound.Content.ReadFromJsonAsync<JsonObject>(timeout.Token))?["instance"]?.ToString());
+            }
+            using var draining = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready", timeout.Token, cookie);
+            Assert.AreEqual(instance, (await draining.Content.ReadFromJsonAsync<JsonObject>(timeout.Token))?["instance"]?.ToString());
+            string remainder = "";
+            try { remainder = await reader.ReadToEndAsync(timeout.Token); }
+            catch (Exception exception) when (exception is IOException or HttpRequestException) { }
+            Assert.IsFalse(remainder.Contains("synthetic-end", StringComparison.Ordinal));
+            using var failover = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready", timeout.Token, cookie);
+            Assert.AreEqual(other, (await failover.Content.ReadFromJsonAsync<JsonObject>(timeout.Token))?["instance"]?.ToString());
+            Assert.AreNotEqual(cookie, AffinityCookie(failover));
+        }
+        finally
+        {
+            WriteMembers(new Dictionary<string, string[]>());
+            await Task.Delay(TimeSpan.FromSeconds(1));
+        }
+
+        static string AffinityCookie(HttpResponseMessage response) => response.Headers.GetValues("Set-Cookie")
+            .Single(value => value.StartsWith("ApplicationGatewayAffinity=", StringComparison.Ordinal)).Split(';')[0];
+        static void WriteMembers(Dictionary<string, string[]> state)
+        {
+            var file = _membershipFilePath!;
+            File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(state));
+            File.Move(file + ".tmp", file, overwrite: true);
+        }
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_RevocationIsScopedToStrictListener()
+    {
+        try
+        {
+            using var rejected = await SendV2Async("v2-beta", "strict.synthetic.test", "/ready");
+            Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
+            StringAssert.Contains(await rejected.Content.ReadAsStringAsync(), "Synthetic strict listener error.");
+        }
+        catch (HttpRequestException)
+        {
+            // TLS stacks may reject negotiation before an HTTP response is possible.
+        }
+        using var allowed = await SendV2Async("v2-beta", "pass.synthetic.test", "/ready");
+        Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode);
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_BackendErrorIsNotReplacedByCustomPage()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var response = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-backend-error");
+        Assert.AreEqual(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.AreEqual("Synthetic backend error.", await response.Content.ReadAsStringAsync());
+    }
+
     private static async Task WaitForV2Async(string clientName, string host, string path, HttpStatusCode expected)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -609,11 +760,17 @@ public sealed class GatewayChainTests
     }
 
     private static async Task<HttpResponseMessage> SendV2Async(string clientName, string host, string path,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? cookie = null, Version? version = null)
     {
         using var client = _host!.CreateClient(clientName);
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Host = host;
+        if (cookie is not null) request.Headers.Add("Cookie", cookie);
+        if (version is not null)
+        {
+            request.Version = version;
+            request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+        }
         request.Headers.Add("X-Synthetic-Certificate-Key", "spoof");
         request.Headers.Add("X-Original-Host", "spoof");
         request.Headers.Add("X-AppGW-Trace-Id", "spoof");
@@ -656,6 +813,7 @@ public sealed class GatewayChainTests
         {
             UseProxy = false,
             AllowAutoRedirect = false,
+            UseCookies = false,
             ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) =>
                 CertificateTrust.ValidateServer(certificate, chain, errors, _roots)
         };

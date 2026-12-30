@@ -1,11 +1,11 @@
 # Aspire.Hosting.ApplicationGatewaySimulator
 
-A standalone, development-only HTTPS reverse proxy built with Kestrel and YARP.
+A standalone, development-only HTTP(S) reverse proxy built with Kestrel and YARP.
 Use the C# Aspire 17 hosting extension from an AppHost targeting .NET 10.
 
 ## Configuration
 
-Every gateway uses a named topology: HTTPS listeners, backend pools, backend
+Every gateway uses a named topology: HTTP(S) listeners, backend pools, backend
 settings and prioritized routing rules. A basic single-backend configuration
 uses the same model:
 
@@ -40,7 +40,7 @@ HTTPS is required by default; plaintext backends require
 The optional synthetic identity is read from exactly one X.500 subject serialNumber
 attribute. It is an arbitrary test identifier consisting of ASCII letters, digits,
 dash, underscore or period, up to 128 characters. Enabling the header requires
-strict client mTLS on every listener. Caller-supplied values of the configured
+strict client mTLS on every forwarding listener. Caller-supplied values of the configured
 header are removed and replaced with the trusted identity. Invalid, missing or
 ambiguous identities are denied. Inbound certificates are validated against the
 specified CA, with client-authentication EKU required.
@@ -129,7 +129,7 @@ unhealthy destinations yield 502; response deadline yields 504.
 topology. Its object names correspond to the fluent methods:
 `Listeners`, `BackendPools` (`Destinations` mapping names to absolute
 URLs), `BackendSettings`, `RoutingRules` (ordered `Paths`), `HealthProbes`,
-and `RewriteRuleFiles`. Absolute certificate paths refer to the container;
+`Redirects`, `ErrorPages`, `MembershipFile`, `AccessLogsEnabled`, and `RewriteRuleFiles`. Absolute certificate paths refer to the container;
 use the mounting extensions for local certificate/key files and endpoint
 references for dynamic Aspire addresses. The topology is bound from `Gateway:ApplicationGateway`; the former root-level listener/backend settings are rejected.
 
@@ -192,12 +192,85 @@ ID with OpenTelemetry. It replaces caller-supplied forwarding metadata
 rather than trusting a forwarded chain; the port is the actual local
 listener port, which may differ from Aspire's published host port.
 
+### Affinity, draining, redirects and diagnostic behavior
+
+Configure cookie affinity and draining per backend settings:
+`WithBackendSettings("standard", cookieBasedAffinity: true, connectionDrainingSeconds: 30)`.
+The default affinity cookie is `ApplicationGatewayAffinity`; the HTTPS
+cross-site companion is `ApplicationGatewayAffinityCORS` (Secure, SameSite=None).
+The normal cookie name can be changed with `affinityCookieName`. Tokens are
+opaque simulator-local values scoped to a pool and settings object, not
+Azure's wire format or authorization credentials. Unhealthy or expired
+members cannot receive sticky requests.
+
+For deterministic local deregistration tests, mount a dedicated directory
+containing an initial `members.json` using
+`WithBackendMembershipDirectory("synthetic-membership")`. This read-only
+mount is polled every 250 ms. Its JSON maps pool names to lists of
+deregistered members, for example:
+
+```json
+{"primary":["instance-a"]}
+```
+
+Atomically replace the file to deregister members; replace it with `{}`
+to register all configured members. Invalid updates leave the last valid
+snapshot in effect. New non-affinity requests exclude deregistered members.
+Existing requests and valid affinity-bound clients continue until the drain
+deadline, at which point active forwarding is cancelled and new requests
+fail over. The duration is 1–3600 seconds (30 seconds by default, including
+when set to zero). Active probe failures are independent of deregistration.
+Re-registration starts a new lease generation; an old drain deadline is
+not extended. This is a local test mechanism, not the Azure control plane.
+
+HTTP-to-HTTPS redirects use a distinct listener port and an explicit
+redirect target. For example, alongside the named secure listener above:
+
+```csharp
+gateway.WithHttpListener("redirect-http", 8081, ["api.synthetic.test"])
+    .WithGatewayListenerEndpoint("redirect-http", 8081, protocol: "http")
+    .WithRedirect("secure-redirect", 301, targetListener: "secure",
+        targetPort: 8443)
+    .WithRoutingRule("redirect-rule", "redirect-http", 5, redirect: "secure-redirect");
+```
+
+Use `targetUrl` instead for a fixed external HTTP(S) URL. Rules and path
+rules can redirect with 301, 302, 303 or 307, preserving or suppressing the
+path/query independently. Fixed external URL query parameters are retained.
+Listener redirects use the configured target listener port unless an explicit
+advertised port is provided; this may differ from Aspire's published port.
+Unknown targets, conflicting actions and listener redirect cycles are rejected.
+
+Configure `WithCustomErrorPage(502, "synthetic-error.html")` globally
+or pass a listener name to apply listener-specific pages. Supported status
+codes: 400, 403, 405, 408, 500, 502, 503 and 504. HTML is loaded once from a
+read-only local UTF-8 file (1 MiB maximum); listener configuration replaces
+the global map. Only gateway-generated HTTP errors are replaced, never
+backend error responses or TLS handshake failures. Errors after response
+start close the connection rather than replacing an already-started response.
+
+Structured access records are enabled by default and can be disabled via
+`WithAccessLogs(false)`. They include transaction ID, listener, rule,
+backend pool/settings/member, original host/path, method, protocol, status,
+backend status, elapsed time, TLS protocol and certificate verification
+result. They omit raw query values, headers, cookies, bodies and certificate
+contents. The trace ID and routing/error metadata are correlated with OTEL
+spans. Health-plane requests are excluded.
+
+Enable HTTP/2 on all HTTPS listeners sharing a port with `enableHttp2: true`;
+the simulator uses HTTP/1.1 to backends. HTTP/1.1 WebSocket upgrades are
+forwarded bidirectionally with the backend settings timeout as the inactivity
+timeout. Revocation can be exercised deterministically using
+`WithRevokedClientCertificates("secure", syntheticSha256Fingerprint)` on a
+strict listener. This uses certificate SHA-256 fingerprints, not network
+OCSP/CRL lookups.
+
 ### Deliberate limits
 
 This is not a full Azure implementation. Strict certificate checks use the
 existing explicit development CA trust path; online OCSP is not simulated.
 Outgoing peer mTLS is available only through the explicit simulator extension.
-The gateway supports HTTPS data listeners (HTTP backend is opt-in).
+The gateway supports HTTP and HTTPS data listeners (HTTP backend is opt-in).
 Wildcard host matching is limited to leading `*.`; probe body scanning is
 bounded to 64 KiB of text. Azure exact PEM formatting, all RE2 constructs,
 multi-instance probe timing, JA4, WAF and infrastructure behavior are not

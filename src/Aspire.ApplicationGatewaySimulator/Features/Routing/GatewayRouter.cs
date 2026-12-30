@@ -2,16 +2,17 @@ using Aspire.ApplicationGatewaySimulator.Features.Configuration;
 
 namespace Aspire.ApplicationGatewaySimulator.Features.Routing;
 
-internal sealed record Target(string Pool, string Settings, string? RewriteRuleSet, string? MatchedPattern);
+internal sealed record Target(string? Pool, string? Settings, string? RewriteRuleSet, string? MatchedPattern,
+    string? Redirect = null);
 
 internal sealed class GatewayRouter(GatewayConfiguration configuration)
 {
-    internal KeyValuePair<string, RuleOptions>? FindListener(int port, string? host)
+    internal KeyValuePair<string, RuleOptions>? FindListener(int port, string? host, ListenerProtocol protocol = ListenerProtocol.Https)
     {
         foreach (var rule in configuration.RoutingRules.OrderBy(pair => pair.Value.Priority))
         {
             var listener = configuration.Listeners[rule.Value.Listener];
-            if (listener.Port == port && (listener.Hosts.Length == 0 ||
+            if (listener.Port == port && listener.Protocol == protocol && (listener.Hosts.Length == 0 ||
                 listener.Hosts.Any(pattern => HostMatches(pattern, host ?? ""))))
                 return rule;
         }
@@ -36,9 +37,10 @@ internal sealed class GatewayRouter(GatewayConfiguration configuration)
         {
             var pattern = pathRule.Patterns.FirstOrDefault(value => PathMatches(value, path));
             if (pattern is not null)
-                return new(pathRule.Pool, pathRule.Settings, pathRule.RewriteRuleSet ?? rule.RewriteRuleSet, pattern);
+                return new(pathRule.Pool, pathRule.Settings, pathRule.Redirect is null ? pathRule.RewriteRuleSet ?? rule.RewriteRuleSet : null, pattern, pathRule.Redirect);
         }
-        return rule.Pool is not null && rule.Settings is not null ?
-            new(rule.Pool, rule.Settings, rule.RewriteRuleSet, null) : null;
+        return rule.Redirect is not null ? new(null, null, null, null, rule.Redirect) :
+            rule.Pool is not null && rule.Settings is not null ?
+                new(rule.Pool, rule.Settings, rule.RewriteRuleSet, null) : null;
     }
 }

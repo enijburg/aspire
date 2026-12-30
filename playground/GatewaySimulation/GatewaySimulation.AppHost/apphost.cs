@@ -112,16 +112,27 @@ var appgw = builder.AddApplicationGatewaySimulator("appgw", dockerBuildContext: 
 var gatewayA = AddGatewayFixture("synthetic-gateway-a", "synthetic-a");
 var gatewayB = AddGatewayFixture("synthetic-gateway-b", "synthetic-b");
 
+var membershipDirectory = Path.Combine(certificates, "synthetic-membership");
+Directory.CreateDirectory(membershipDirectory);
+File.WriteAllText(Path.Combine(membershipDirectory, "members.json"), "{}");
+using var revokedCertificate = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificateFromFile(Cert("beta"));
+var revokedFingerprint = revokedCertificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256);
+
 var gatewayV2 = builder.AddApplicationGatewaySimulator("appgw-v2", dockerBuildContext: root)
     .WithListener("strict", Cert("appgw-v2"), Key("appgw-v2"), ["strict.synthetic.test"],
         authentication: "Strict", enableHttp2: true)
     .WithListenerTrust("strict", Cert("client-ca"), verifyIssuerDn: true)
+    .WithRevokedClientCertificates("strict", revokedFingerprint)
     .WithListener("pass", Cert("appgw-v2"), Key("appgw-v2"), ["pass.synthetic.test", "localhost"],
         authentication: "Passthrough", enableHttp2: true)
+    .WithHttpListener("redirect-http", 8081, ["strict.synthetic.test"])
+    .WithGatewayListenerEndpoint("redirect-http", 8081, protocol: "http")
+    .WithBackendMembershipDirectory(membershipDirectory)
     .WithBackendDestination("primary", "a", gatewayA.GetEndpoint("https"))
     .WithBackendDestination("primary", "b", gatewayB.GetEndpoint("https"))
     .WithBackendDestination("secondary", "b", gatewayB.GetEndpoint("https"))
-    .WithBackendSettings("standard", timeoutSeconds: 1, sniName: "backend", probe: "ready")
+    .WithBackendSettings("standard", timeoutSeconds: 1, sniName: "backend", probe: "ready",
+        cookieBasedAffinity: true, connectionDrainingSeconds: 5)
     .WithBackendSettingsTrust("standard", Cert("server-ca"))
     .WithBackendSettings("secondary", timeoutSeconds: 1, hostSelection: "Override", hostName: "synthetic-backend.test",
         sniName: "backend", pathOverride: "/synthetic-target/", probe: "ready")
@@ -129,7 +140,16 @@ var gatewayV2 = builder.AddApplicationGatewaySimulator("appgw-v2", dockerBuildCo
     .WithHealthProbe("ready", "/synthetic-health", host: "backend", intervalSeconds: 1, timeoutSeconds: 2,
         unhealthyThreshold: 1, bodyContains: "synthetic-ready")
     .WithRewriteRuleSet("synthetic", Path.Combine(builder.AppHostDirectory, "synthetic-gateway-rewrite.json"))
+    .WithCustomErrorPage(502, Path.Combine(builder.AppHostDirectory, "synthetic-error-global.html"))
+    .WithCustomErrorPage(502, Path.Combine(builder.AppHostDirectory, "synthetic-error-strict.html"), "strict")
+    .WithCustomErrorPage(400, Path.Combine(builder.AppHostDirectory, "synthetic-error-strict.html"), "strict")
+    .WithRedirect("secure", targetListener: "strict")
+    .WithRedirect("internal", 307, targetListener: "pass", targetHost: "pass.synthetic.test", includeQueryString: false)
+    .WithRedirect("external", 302, targetUrl: "https://redirect.synthetic.test/base?fixed=1")
+    .WithRoutingRule("http-rule", "redirect-http", 5, redirect: "secure")
     .WithRoutingRule("strict-rule", "strict", 10, "primary", "standard", "synthetic")
+    .WithPathRule("strict-rule", 20, ["/redirect/*"], redirect: "internal")
+    .WithPathRule("strict-rule", 30, ["/external/*"], redirect: "external")
     .WithPathRule("strict-rule", 10, ["/secondary/*"], "secondary", "secondary")
     .WithRoutingRule("pass-rule", "pass", 20, "primary", "standard", "synthetic")
     .WithPathRule("pass-rule", 10, ["/secondary/*"], "secondary", "secondary")

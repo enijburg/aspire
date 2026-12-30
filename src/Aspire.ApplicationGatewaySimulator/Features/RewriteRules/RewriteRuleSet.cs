@@ -174,7 +174,7 @@ internal sealed class RewriteRuleSet
             "var_host" => original.Host,
             "var_request_method" => context.Request.Method,
             "var_client_ip" => context.Connection.RemoteIpAddress?.ToString() ?? "",
-            "var_ssl_enabled" => "On",
+            "var_ssl_enabled" => context.Request.IsHttps ? "On" : "",
             _ => throw new InvalidOperationException("Unsupported rewrite variable.")
         };
     }
