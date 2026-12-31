@@ -103,6 +103,49 @@
       "rateLimitThreshold": 2,
       "rateLimitDurationMinutes": 1,
       "groupBy": "None"
+    },
+    {
+      "name": "synthetic-raw-body",
+      "priority": 50,
+      "ruleType": "MatchRule",
+      "action": "Block",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {
+              "variableName": "RequestBody"
+            }
+          ],
+          "operator": "Contains",
+          "matchValues": [
+            "synthetic-raw-deny"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "synthetic-post-arg",
+      "priority": 60,
+      "ruleType": "MatchRule",
+      "action": "Block",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {
+              "variableName": "PostArgs",
+              "selector": "marker"
+            }
+          ],
+          "operator": "Equal",
+          "matchValues": [
+            "synthetic-arg-deny"
+          ]
+        }
+      ]
     }
-  ]
+  ],
+  "requestBodyCheck": true,
+  "requestBodyEnforcement": true,
+  "maxRequestBodySizeInKb": 2,
+  "requestBodyInspectionLimitInKb": 1
 }

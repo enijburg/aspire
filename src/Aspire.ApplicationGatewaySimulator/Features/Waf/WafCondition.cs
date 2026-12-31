@@ -24,7 +24,7 @@ internal sealed class WafCondition
         foreach (var variable in condition.MatchVariables)
         {
             ConfigurationValidation.Require(Enum.IsDefined(variable.VariableName), "Unsupported WAF match variable.");
-            ConfigurationValidation.Require(variable.VariableName is WafVariable.RequestHeaders or WafVariable.RequestCookies ?
+            ConfigurationValidation.Require(variable.VariableName is WafVariable.RequestHeaders or WafVariable.RequestCookies or WafVariable.PostArgs ?
                 variable.Selector is { Length: > 0 and <= 128 } && SyntheticKey.IsHeaderName(variable.Selector) :
                 variable.Selector is null, "Invalid WAF selector.");
             ConfigurationValidation.Require((condition.Operator == WafOperator.IPMatch) == (variable.VariableName == WafVariable.RemoteAddr),
@@ -37,8 +37,15 @@ internal sealed class WafCondition
         _networks = condition.Operator == WafOperator.IPMatch ? condition.MatchValues.Select(ParseNetwork).ToArray() : [];
     }
 
-    internal bool Matches(HttpContext context) => _condition.MatchVariables.Any(variable =>
-        Values(context, variable).Any(MatchesValue) != _condition.NegationCondition);
+    internal bool RequiresBody => _condition.MatchVariables.Any(variable => IsBody(variable.VariableName));
+
+    internal bool Matches(HttpContext context, WafBodySnapshot? body = null) => _condition.MatchVariables.Any(variable =>
+        IsBody(variable.VariableName) ?
+            body is not null && body.Supports(variable.VariableName) &&
+                (body.Values(variable).Any(MatchesValue) != _condition.NegationCondition) :
+            Values(context, variable).Any(MatchesValue) != _condition.NegationCondition);
+
+    private static bool IsBody(WafVariable variable) => variable is WafVariable.RequestBody or WafVariable.PostArgs;
 
     private bool MatchesValue(string raw)
     {

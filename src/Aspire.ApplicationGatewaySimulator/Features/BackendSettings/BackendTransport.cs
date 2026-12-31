@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using Aspire.ApplicationGatewaySimulator.Features.Configuration;
 using Aspire.GatewaySimulators;
 
@@ -18,6 +19,7 @@ internal static class BackendTransport
             AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(settings.TimeoutSeconds)
         };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
         tls.CreateBackendConfiguration(settings.TrustedCa, settings.SimulatorClientCertificate,
             settings.SimulatorClientKey)(handler);
         if (sni is not null)
@@ -36,6 +38,7 @@ internal static class BackendTransport
                         await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                         {
                             TargetHost = sni,
+                            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                             ApplicationProtocols = [SslApplicationProtocol.Http11],
                             RemoteCertificateValidationCallback = handler.SslOptions.RemoteCertificateValidationCallback,
                             ClientCertificates = handler.SslOptions.ClientCertificates

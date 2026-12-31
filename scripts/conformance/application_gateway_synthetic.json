@@ -1,0 +1,9 @@
+[
+  {"name":"synthetic-tls12","method":"GET","path":"/ready","tls":"TLSv1_2","expectedTls":"TLSv1.2","status":200},
+  {"name":"synthetic-tls13","method":"GET","path":"/ready","tls":"TLSv1_3","expectedTls":"TLSv1.3","status":200},
+  {"name":"synthetic-body-preserved","method":"POST","path":"/synthetic-body","headers":{"Content-Type":"application/x-www-form-urlencoded"},"body":"marker=synthetic-okay&payload=synthetic%2Bvalue","expectedBody":"marker=synthetic-okay&payload=synthetic%2Bvalue","status":200},
+  {"name":"synthetic-header-block","method":"GET","path":"/ready","headers":{"X-Synthetic-Waf":"synthetic-block"},"status":403},
+  {"name":"synthetic-raw-body-block","method":"POST","path":"/synthetic-body","headers":{"Content-Type":"application/x-www-form-urlencoded"},"body":"marker=synthetic-raw-deny","status":403},
+  {"name":"synthetic-json-argument-block","method":"POST","path":"/synthetic-body","headers":{"Content-Type":"application/json"},"body":"{\"marker\":\"synthetic-arg-deny\"}","status":403},
+  {"name":"synthetic-path-detection","method":"GET","path":"/synthetic-detection/item","headers":{"X-Synthetic-Waf":"synthetic-block"},"status":200}
+]

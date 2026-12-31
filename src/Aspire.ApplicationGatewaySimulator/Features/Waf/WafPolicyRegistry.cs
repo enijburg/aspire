@@ -41,17 +41,17 @@ internal sealed partial class WafPolicyRegistry
         }
     }
 
-    internal bool Blocks(HttpContext context, string listener, Target? target, GatewayAccessLog access, ILogger logger)
+    internal async ValueTask<WafDecision> EvaluateAsync(HttpContext context, string listener, Target? target, GatewayAccessLog access, ILogger logger)
     {
         var key = listener.ToUpperInvariant();
         if (!_attachments.TryGetValue((key, target?.PathIndex ?? -1), out var attachment) &&
-            !_attachments.TryGetValue((key, -1), out attachment)) return false;
-        return attachment.Policy.Blocks(context, (rule, action) =>
+            !_attachments.TryGetValue((key, -1), out attachment)) return WafDecision.Allowed;
+        return await attachment.Policy.EvaluateAsync(context, (rule, priority, action) =>
         {
             access.WafPolicyName = attachment.Name;
-            access.WafRuleName = rule.Name;
+            access.WafRuleName = rule;
             access.WafAction = action;
-            Write(logger, access.TransactionId, listener, attachment.Name, rule.Name, rule.Priority, action);
+            Write(logger, access.TransactionId, listener, attachment.Name, rule, priority, action);
         });
     }
 

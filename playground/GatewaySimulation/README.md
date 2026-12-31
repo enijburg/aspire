@@ -180,3 +180,18 @@ Unit tests exercise selector transformations and negation, socket IP/CIDR,
 rate expiry and cardinality bounds, attachment-isolated counters, invalid
 configuration and disabled rules. No production policy or managed WAF signatures
 are included.
+
+
+### TLS and request-body qualification
+
+The strict synthetic listener uses a CustomV2 policy which accepts TLS 1.2
+with one selected ECDHE-RSA AES-GCM suite and TLS 1.3 with its mandatory
+AES-GCM suites. The passthrough listener requires TLS 1.3. Linux CI
+qualifies both successful and rejected TLS 1.2 cipher negotiations.
+Synthetic body tests validate raw form rules, JSON argument rules,
+prevention 413 (fixed-length and chunked), detection forwarding and
+high-priority allows. Forwarded payloads are compared byte-for-byte.
+
+The separate [conformance harness](../../scripts/conformance/README.md)
+can compare the same synthetic HTTP and TLS contracts against a configured
+Azure test deployment; normal CI validates the harness locally without Azure.

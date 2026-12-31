@@ -4,11 +4,12 @@ namespace Aspire.ApplicationGatewaySimulator.Features.Waf;
 
 // An explicitly limited, Azure-shaped custom policy definition. Unknown JSON
 // members and unsupported enum values are rejected by the shared serializer.
+internal enum WafDecision { Allowed, Blocked, RequestTooLarge }
 internal enum WafMode { Detection, Prevention }
 internal enum WafAction { Allow, Block, Log }
 internal enum WafRuleType { MatchRule, RateLimitRule }
 internal enum WafRuleState { Enabled, Disabled }
-internal enum WafVariable { RemoteAddr, RequestMethod, RequestUri, QueryString, RequestHeaders, RequestCookies }
+internal enum WafVariable { RemoteAddr, RequestMethod, RequestUri, QueryString, RequestHeaders, RequestCookies, RequestBody, PostArgs }
 internal enum WafOperator { Equal, Any, Contains, BeginsWith, EndsWith, Regex, IPMatch }
 internal enum WafTransform { Lowercase, Uppercase, Trim, UrlDecode, UrlEncode, RemoveNulls, HtmlEntityDecode }
 internal enum WafGroupBy { ClientAddr, None }
@@ -17,6 +18,10 @@ internal sealed class WafDefinition
 {
     public bool Enabled { get; set; } = true;
     public WafMode Mode { get; set; } = WafMode.Detection;
+    public bool RequestBodyCheck { get; set; } = true;
+    public bool RequestBodyEnforcement { get; set; } = true;
+    public int MaxRequestBodySizeInKb { get; set; } = 128;
+    public int RequestBodyInspectionLimitInKb { get; set; } = 128;
     public WafCustomRule[] CustomRules { get; set; } = [];
 }
 

@@ -1,11 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Aspire.GatewaySimulators;
+using Aspire.ApplicationGatewaySimulator.Features.TlsPolicies;
 
 namespace Aspire.ApplicationGatewaySimulator.Features.Configuration;
 
 internal sealed class GatewayConfiguration
 {
+    public string? TlsPolicy { get; set; }
+    public Dictionary<string, TlsPolicyDefinition> TlsPolicies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string? WafPolicy { get; set; }
     public Dictionary<string, string> WafPolicyFiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string? MembershipFile { get; set; }
@@ -34,6 +37,7 @@ internal sealed class GatewayConfiguration
             JsonSerializer.Deserialize<GatewayConfiguration>(File.ReadAllText(file), JsonOptions)
                 ?? throw new InvalidOperationException("Empty gateway definition.");
         section.Bind(result, binder => binder.ErrorOnUnknownConfiguration = true);
+        result.TlsPolicies = Normalize(result.TlsPolicies);
         result.WafPolicyFiles = Normalize(result.WafPolicyFiles);
         result.Redirects = Normalize(result.Redirects);
         result.Listeners = Normalize(result.Listeners);
@@ -81,7 +85,7 @@ internal sealed class ListenerOptions
     public ClientAuthentication Authentication { get; set; }
     public string? TrustedCa { get; set; }
     public bool VerifyIssuerDn { get; set; }
-    public string MinimumTlsVersion { get; set; } = "1.2";
+    public string? TlsPolicy { get; set; }
     public bool EnableHttp2 { get; set; }
 }
 

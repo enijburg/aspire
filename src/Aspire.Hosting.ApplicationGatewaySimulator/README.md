@@ -106,7 +106,7 @@ All file mounts are read-only. By default HTTPS listeners share port 8443;
 additional ports require `WithGatewayListenerEndpoint`. Listeners on a
 shared port must agree on frontend HTTP/2. Their SNI selects the certificate
 and authentication profile; a different HTTP Host cannot change that profile.
-Set minimum TLS to 1.2 or 1.3. Strict mode requires the configured client CA,
+Configure named frontend TLS policies (TLS 1.2+ or TLS 1.3 only). Strict mode requires the configured client CA,
 optionally checks the immediate issuer, and rejects unauthenticated requests
 before routing (HTTP 400 where negotiation permits an HTTP response).
 Passthrough requests a certificate but does not validate it; forwarded
@@ -265,6 +265,37 @@ timeout. Revocation can be exercised deterministically using
 strict listener. This uses certificate SHA-256 fingerprints, not network
 OCSP/CRL lookups.
 
+### Frontend TLS policy qualification
+
+The default named-topology TLS policy is `AppGwSslPolicy20220101`.
+Register modern predefined policies and CustomV2 policies, then attach
+them globally or to individual HTTPS listeners:
+
+```csharp
+gateway.WithTlsPolicy("modern", "AppGwSslPolicy20220101S")
+    .WithGlobalTlsPolicy("modern")
+    .WithCustomTlsPolicy("restricted", "1.2",
+        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256")
+    .WithCustomTlsPolicy("tls13", "1.3");
+```
+
+Pass `tlsPolicy: "restricted"` to `WithListener` to override the global
+selection for that SNI listener. Configuration JSON uses `TlsPolicies`
+and `TlsPolicy`. The former listener-level minimum-version scalar has
+been removed; there is one named-policy runtime. The two 2022
+predefined policies enforce their documented cipher membership, with
+the S policy excluding CBC suites. The CustomV2 simulator subset accepts
+the modern ECDHE AES-GCM/CBC SHA-2 suites from the 2022 policy; the two
+TLS 1.3 AES-GCM suites are always included. A TLS 1.3-only policy takes
+no custom cipher list. Obsolete TLS versions and unknown or conflicting
+configuration fail at startup. The Linux container negotiates using
+OpenSSL and .NET's actual cipher allowlist; exact Azure cipher priority,
+platform-supported certificate combinations, and FIPS certification are
+not claimed. TLS session resumption is disabled on ingress. Outgoing
+Application Gateway TLS supports 1.2/1.3 and is not configurable through
+frontend policies. The access log and OTEL span record the negotiated
+TLS version and cipher suite.
+
 ### Custom WAF policies (development-only subset)
 
 Mount a named policy with `WithWafPolicy("synthetic", "synthetic-waf.json")`.
@@ -308,7 +339,8 @@ Header-only rewrites evaluate WAF before changing headers; URL/query
 rewrite sets evaluate afterwards using the effective routing target.
 
 Supported variables: RemoteAddr (actual socket), RequestMethod, RequestUri,
-QueryString, RequestHeaders and RequestCookies (selected by name).
+QueryString, RequestHeaders and RequestCookies (selected by name), plus
+RequestBody and PostArgs for the bounded content types described below.
 Supported operators: Equal, Any, Contains, BeginsWith, EndsWith, Regex and
 IPMatch (IPv4/IPv6 address or CIDR). Regex is a bounded non-backtracking
 .NET subset. Transforms: Lowercase, Uppercase, Trim, UrlDecode, UrlEncode,
@@ -327,8 +359,33 @@ Structured ApplicationGatewayFirewallLog records contain transaction ID,
 listener, policy, rule, priority and result, without matched values.
 WAF metadata is correlated with the gateway OTEL trace.
 
+#### Request-body inspection
+
+Settings in a WAF JSON policy are independent:
+
+- `requestBodyCheck` (default true): enables custom body matching.
+- `requestBodyEnforcement` (default true): enables the request size limit.
+- `maxRequestBodySizeInKb` (default 128): prevention returns 413 above this size.
+- `requestBodyInspectionLimitInKb` (default 128): maximum inspected prefix.
+
+Both limits accept 1–1024 KiB in the simulator, including small synthetic
+test limits; these are not Azure deployment quota values. High-priority
+terminal header/URI rules execute before body reads and size enforcement.
+Detection reports size violations and forwards the original content.
+Chunked bodies are handled by replaying the bounded byte prefix followed
+by the original stream; forwarded content is never truncated.
+
+`RequestBody` inspects raw UTF-8 URL-encoded form and XML/SOAP text only.
+`PostArgs` accepts selected decoded form fields and top-level JSON scalar
+properties (including duplicates). Incomplete form fields or truncated
+JSON documents are not parsed. Unsupported media types, non-UTF-8 and
+compressed bodies are not inspected, but size enforcement remains
+independent. Multipart uploads are not interpreted and use the ordinary
+size limit; file-specific enforcement is not implemented. No body values
+are included in diagnostic records.
+
 The custom WAF subset is a functional integration-test simulator, **not a
-security product**. No managed DRS/CRS signatures, body or multipart inspection,
+security product**. No managed DRS/CRS signatures, multipart inspection,
 geo rules, managed exclusions, JavaScript challenges, CAPTCHA, XFF-based
 rate grouping, or real cloud WAF protection are implemented. Unsupported
 configuration is rejected rather than silently simulated.
@@ -343,4 +400,5 @@ Wildcard host matching is limited to leading `*.`; probe body scanning is
 bounded to 64 KiB of text. Azure exact PEM formatting, all RE2 constructs,
 multi-instance probe timing, JA4, managed WAF and infrastructure behavior are not
 claimed. Verify deployment-specific TLS/status behavior on the actual
-gateway. See the [playground](../../playground/GatewaySimulation/README.md).
+gateway. See the [synthetic conformance harness](../../scripts/conformance/README.md)
+for optional Azure comparison and the [playground](../../playground/GatewaySimulation/README.md).
