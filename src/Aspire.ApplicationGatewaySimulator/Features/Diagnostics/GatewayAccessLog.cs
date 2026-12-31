@@ -16,6 +16,9 @@ internal sealed partial class GatewayAccessLog(HttpContext context)
     internal string? BackendSettingName { get; set; }
     internal string? BackendMember { get; set; }
     internal int? BackendStatus { get; set; }
+    internal string? WafPolicyName { get; set; }
+    internal string? WafRuleName { get; set; }
+    internal string? WafAction { get; set; }
     internal string? ErrorInfo { get; set; }
     internal string? ClientCertificateVerification { get; set; }
 
@@ -29,6 +32,9 @@ internal sealed partial class GatewayAccessLog(HttpContext context)
         Activity.Current?.SetTag("appgw.backend_setting", BackendSettingName);
         Activity.Current?.SetTag("appgw.backend_member", BackendMember);
         Activity.Current?.SetTag("appgw.error_info", ErrorInfo);
+        Activity.Current?.SetTag("appgw.waf.policy", WafPolicyName);
+        Activity.Current?.SetTag("appgw.waf.rule", WafRuleName);
+        Activity.Current?.SetTag("appgw.waf.action", WafAction);
         if (!enabled) return;
         Write(logger, TransactionId, ListenerName, RuleName, BackendPoolName, BackendSettingName, BackendMember,
             context.Request.Method, context.Request.Protocol, _originalHost, _originalPath,

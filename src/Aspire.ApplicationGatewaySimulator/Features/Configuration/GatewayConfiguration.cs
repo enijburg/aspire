@@ -6,6 +6,8 @@ namespace Aspire.ApplicationGatewaySimulator.Features.Configuration;
 
 internal sealed class GatewayConfiguration
 {
+    public string? WafPolicy { get; set; }
+    public Dictionary<string, string> WafPolicyFiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string? MembershipFile { get; set; }
     public bool AccessLogsEnabled { get; set; } = true;
     public Dictionary<string, RedirectOptions> Redirects { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -32,6 +34,7 @@ internal sealed class GatewayConfiguration
             JsonSerializer.Deserialize<GatewayConfiguration>(File.ReadAllText(file), JsonOptions)
                 ?? throw new InvalidOperationException("Empty gateway definition.");
         section.Bind(result, binder => binder.ErrorOnUnknownConfiguration = true);
+        result.WafPolicyFiles = Normalize(result.WafPolicyFiles);
         result.Redirects = Normalize(result.Redirects);
         result.Listeners = Normalize(result.Listeners);
         result.BackendPools = Normalize(result.BackendPools);
@@ -67,6 +70,7 @@ internal enum HostSelection { Preserve, BackendAddress, Override }
 
 internal sealed class ListenerOptions
 {
+    public string? WafPolicy { get; set; }
     public ListenerProtocol Protocol { get; set; }
     public string[] RevokedClientFingerprints { get; set; } = [];
     public Dictionary<int, string> ErrorPages { get; set; } = new();
@@ -116,6 +120,7 @@ internal sealed class RuleOptions
 
 internal sealed class PathRuleOptions
 {
+    public string? WafPolicy { get; set; }
     public string[] Patterns { get; set; } = [];
     public string? Pool { get; set; }
     public string? Settings { get; set; }

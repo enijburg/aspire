@@ -747,6 +747,47 @@ public sealed class GatewayChainTests
         Assert.AreEqual("Synthetic backend error.", await response.Content.ReadAsStringAsync());
     }
 
+    [TracedTestMethod]
+    public async Task GatewayV2_WafPolicyPrecedenceAndDetection()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var global = await SendV2Async("v2-http", "strict.synthetic.test", "/ready?synthetic-global-deny");
+        Assert.AreEqual(HttpStatusCode.Forbidden, global.StatusCode);
+        using var listenerOverride = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready?synthetic-global-deny");
+        Assert.AreEqual(HttpStatusCode.OK, listenerOverride.StatusCode);
+        using var blocked = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready?synthetic-observe", wafHeader: "SYNTHETIC-BLOCK");
+        Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
+        Assert.IsTrue(blocked.Headers.Contains("X-AppGW-Trace-Id"));
+        using var allowed = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready", wafHeader: "synthetic-block", wafAllow: true);
+        Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode);
+        using var detection = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-detection/item", wafHeader: "synthetic-block");
+        Assert.AreEqual(HttpStatusCode.OK, detection.StatusCode);
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_WafUsesPreHeaderRewriteAndPostUrlRewrite()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var header = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-pre-rewrite/item", wafHeader: "synthetic-block");
+        Assert.AreEqual(HttpStatusCode.Forbidden, header.StatusCode);
+        using var url = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-waf-rewrite");
+        Assert.AreEqual(HttpStatusCode.Forbidden, url.StatusCode);
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_WafRateLimitRejectsOnlyMatchingRequests()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var first = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-rate");
+        using var second = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-rate");
+        using var third = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-rate");
+        using var unrelated = await SendV2Async("v2-alpha", "strict.synthetic.test", "/ready");
+        Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, second.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, third.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, unrelated.StatusCode);
+    }
+
     private static async Task WaitForV2Async(string clientName, string host, string path, HttpStatusCode expected)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -760,12 +801,15 @@ public sealed class GatewayChainTests
     }
 
     private static async Task<HttpResponseMessage> SendV2Async(string clientName, string host, string path,
-        CancellationToken cancellationToken = default, string? cookie = null, Version? version = null)
+        CancellationToken cancellationToken = default, string? cookie = null, Version? version = null,
+        string? wafHeader = null, bool wafAllow = false)
     {
         using var client = _host!.CreateClient(clientName);
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Host = host;
         if (cookie is not null) request.Headers.Add("Cookie", cookie);
+        if (wafHeader is not null) request.Headers.Add("X-Synthetic-Waf", wafHeader);
+        if (wafAllow) request.Headers.Add("X-Synthetic-Waf-Mode", "synthetic-allow");
         if (version is not null)
         {
             request.Version = version;

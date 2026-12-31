@@ -1,0 +1,24 @@
+{
+  "mode": "Prevention",
+  "customRules": [
+    {
+      "name": "synthetic-global",
+      "priority": 10,
+      "ruleType": "MatchRule",
+      "action": "Block",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {
+              "variableName": "QueryString"
+            }
+          ],
+          "operator": "Contains",
+          "matchValues": [
+            "synthetic-global-deny"
+          ]
+        }
+      ]
+    }
+  ]
+}

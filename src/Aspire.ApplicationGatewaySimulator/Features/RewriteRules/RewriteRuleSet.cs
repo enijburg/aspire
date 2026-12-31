@@ -17,6 +17,7 @@ internal sealed class RewriteRuleSet
         rule.Rule.RequestHeaders.Where(header => header.Value?.Contains("var_client_certificate", StringComparison.OrdinalIgnoreCase) == true ||
                 rule.Rule.Conditions.Any(condition => condition.Variable.StartsWith("var_client_certificate", StringComparison.OrdinalIgnoreCase)))
             .Select(header => header.Key));
+    internal bool RewritesUrl => _rules.Any(rule => rule.Rule.Path is not null || rule.Rule.Query is not null);
     internal bool Reevaluates => _rules.Any(rule => rule.Rule.ReevaluatePathMap);
 
     private RewriteRuleSet(CompiledRule[] rules) => _rules = rules;
@@ -184,7 +185,7 @@ internal sealed class RewriteRuleSet
 
     private static readonly HashSet<string> RestrictedHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Host", "Connection", "Content-Length", "Transfer-Encoding", "Upgrade", "TE", "Trailer", "Keep-Alive",
+        "Host", "X-Original-Host", "Connection", "Content-Length", "Transfer-Encoding", "Upgrade", "TE", "Trailer", "Keep-Alive",
         "Proxy-Authenticate", "Proxy-Authorization"
     };
 

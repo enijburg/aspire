@@ -1,0 +1,10 @@
+{
+  "rules": [
+    {
+      "sequence": 10,
+      "requestHeaders": {
+        "X-Synthetic-Waf": "synthetic-clear"
+      }
+    }
+  ]
+}

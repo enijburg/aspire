@@ -1,0 +1,28 @@
+{
+  "mode": "Detection",
+  "customRules": [
+    {
+      "name": "synthetic-detection",
+      "priority": 10,
+      "ruleType": "MatchRule",
+      "action": "Block",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {
+              "variableName": "RequestHeaders",
+              "selector": "X-Synthetic-Waf"
+            }
+          ],
+          "operator": "Equal",
+          "matchValues": [
+            "synthetic-block"
+          ],
+          "transforms": [
+            "Lowercase"
+          ]
+        }
+      ]
+    }
+  ]
+}

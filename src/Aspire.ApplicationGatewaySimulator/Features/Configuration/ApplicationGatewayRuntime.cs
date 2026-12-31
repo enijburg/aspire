@@ -7,6 +7,7 @@ using Aspire.ApplicationGatewaySimulator.Features.Listeners;
 using Aspire.ApplicationGatewaySimulator.Features.Redirection;
 using Aspire.ApplicationGatewaySimulator.Features.RewriteRules;
 using Aspire.ApplicationGatewaySimulator.Features.Routing;
+using Aspire.ApplicationGatewaySimulator.Features.Waf;
 using Aspire.GatewaySimulators;
 using Yarp.ReverseProxy.Forwarder;
 
@@ -21,6 +22,7 @@ internal static class ApplicationGatewayRuntime
             pair => RewriteRuleSet.Load(pair.Value, config.SyntheticKeyHeader), StringComparer.OrdinalIgnoreCase);
         ConfigurationValidation.Validate(config, rewrites);
         var errors = new GatewayErrors(config);
+        var waf = new WafPolicyRegistry(config);
         var router = new GatewayRouter(config);
         using var listeners = new ListenerTls();
         listeners.Configure(builder, config, router);
@@ -39,7 +41,7 @@ internal static class ApplicationGatewayRuntime
             var access = new GatewayAccessLog(context);
             try
             {
-                await ProcessAsync(context, router, listeners, pools, rewrites, config, forwarder, errors, access);
+                await ProcessAsync(context, router, listeners, pools, rewrites, config, forwarder, errors, access, waf, app.Logger);
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
@@ -59,7 +61,7 @@ internal static class ApplicationGatewayRuntime
 
     private static async Task ProcessAsync(HttpContext context, GatewayRouter router, ListenerTls listeners,
         BackendPoolRegistry pools, Dictionary<string, RewriteRuleSet> rewrites, GatewayConfiguration config,
-        IHttpForwarder forwarder, GatewayErrors errors, GatewayAccessLog access)
+        IHttpForwarder forwarder, GatewayErrors errors, GatewayAccessLog access, WafPolicyRegistry waf, ILogger logger)
     {
         var protocol = context.Request.IsHttps ? ListenerProtocol.Https : ListenerProtocol.Http;
         var listener = router.FindListener(context.Connection.LocalPort, context.Request.Host.Host, protocol);
@@ -87,6 +89,10 @@ internal static class ApplicationGatewayRuntime
         var rule = listener.Value.Value;
         var original = OriginalRequest.Capture(context);
         var target = GatewayRouter.FindTarget(rule, original.Path);
+        // URL rewrite defers evaluation until the effective target is known;
+        // header-only rewrite evaluates the incoming request before any mutation.
+        var wafAfterRewrite = target?.RewriteRuleSet is { } initialSet && rewrites[initialSet].RewritesUrl;
+        if (!wafAfterRewrite && await WafBlockedAsync(target)) return;
         // A redirect is a local response, never a backend request.
         if (target?.Redirect is { } initialRedirect)
         {
@@ -139,6 +145,7 @@ internal static class ApplicationGatewayRuntime
             await errors.WriteAsync(context, access, StatusCodes.Status500InternalServerError, "RewriteFailure");
             return;
         }
+        if (wafAfterRewrite && await WafBlockedAsync(target)) return;
         if (target is null)
         {
             await errors.WriteAsync(context, access, StatusCodes.Status404NotFound, "NoMatchingRoute");
@@ -181,6 +188,20 @@ internal static class ApplicationGatewayRuntime
                     StatusCodes.Status504GatewayTimeout : StatusCodes.Status502BadGateway,
                     selection.Lease.DrainToken.IsCancellationRequested ? "DrainExpired" :
                     transformer.Deadline.Expired ? "BackendTimeout" : "BackendForwardingFailure");
+        }
+
+        async Task<bool> WafBlockedAsync(Target? effectiveTarget)
+        {
+            try
+            {
+                if (!waf.Blocks(context, rule.Listener, effectiveTarget, access, logger)) return false;
+                await errors.WriteAsync(context, access, StatusCodes.Status403Forbidden, "WafBlocked");
+            }
+            catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+            {
+                await errors.WriteAsync(context, access, StatusCodes.Status500InternalServerError, "WafEvaluationFailure");
+            }
+            return true;
         }
     }
 
