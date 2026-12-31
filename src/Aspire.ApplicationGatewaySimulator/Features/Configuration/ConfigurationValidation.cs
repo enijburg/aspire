@@ -4,6 +4,7 @@ using Aspire.ApplicationGatewaySimulator.Features.RewriteRules;
 using Aspire.ApplicationGatewaySimulator.Features.Redirection;
 using Aspire.ApplicationGatewaySimulator.Features.MutualTls;
 using Aspire.ApplicationGatewaySimulator.Features.SessionAffinity;
+using Aspire.ApplicationGatewaySimulator.Features.TlsPolicies;
 
 namespace Aspire.ApplicationGatewaySimulator.Features.Configuration;
 
@@ -13,6 +14,7 @@ internal static class ConfigurationValidation
         IReadOnlyDictionary<string, RewriteRuleSet> rewrites)
     {
         Require(config.Listeners.Count > 0 && config.RoutingRules.Count > 0, "A complete named gateway topology is required.");
+        _ = new TlsPolicyRegistry(config);
         foreach (var listener in config.Listeners.Values)
         {
             Require(listener.Port is > 0 and <= 65535 && listener.Port != GatewayTls.HealthPort,
@@ -26,7 +28,7 @@ internal static class ConfigurationValidation
                     listener.Authentication == ClientAuthentication.None && !listener.EnableHttp2,
                     "HTTP listeners cannot configure TLS, client authentication, or HTTP/2.");
             ClientRevocation.Validate(listener.RevokedClientFingerprints, listener.Authentication);
-            Require(Enum.IsDefined(listener.Authentication) && listener.MinimumTlsVersion is "1.2" or "1.3",
+            Require(Enum.IsDefined(listener.Authentication),
                 "Invalid TLS profile.");
             Require(listener.Hosts.All(host => IsHost(host.StartsWith("*.") ? host[2..] : host)),
                 "Only exact and leading wildcard DNS hosts are supported.");

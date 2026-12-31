@@ -6,6 +6,7 @@ using Aspire.GatewaySimulators;
 using Aspire.ApplicationGatewaySimulator.Features.Configuration;
 using Aspire.ApplicationGatewaySimulator.Features.Routing;
 using Aspire.ApplicationGatewaySimulator.Features.MutualTls;
+using Aspire.ApplicationGatewaySimulator.Features.TlsPolicies;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 
@@ -19,6 +20,7 @@ internal sealed class ListenerTls : IDisposable
 
     internal void Configure(WebApplicationBuilder builder, GatewayConfiguration configuration, GatewayRouter router)
     {
+        var policies = new TlsPolicyRegistry(configuration);
         foreach (var (name, listener) in configuration.Listeners)
         {
             if (listener.Protocol == ListenerProtocol.Http) continue;
@@ -27,7 +29,9 @@ internal sealed class ListenerTls : IDisposable
             var roots = listener.TrustedCa is null ? new X509Certificate2Collection() :
                 CertificateTrust.LoadRoots(listener.TrustedCa);
             _certificates.AddRange(roots.Cast<X509Certificate2>());
-            _profiles.Add(name, new(listener, server, roots, new ClientRevocation(listener.RevokedClientFingerprints)));
+            var policy = policies.Resolve(listener);
+            _profiles.Add(name, new(listener, server, roots, new ClientRevocation(listener.RevokedClientFingerprints),
+                policy.Protocols, policy.CreateCipherPolicy()));
         }
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
@@ -58,8 +62,9 @@ internal sealed class ListenerTls : IDisposable
                             var ssl = new SslServerAuthenticationOptions
                             {
                                 ServerCertificate = profile.Server,
-                                EnabledSslProtocols = profile.Options.MinimumTlsVersion == "1.3" ?
-                                    SslProtocols.Tls13 : SslProtocols.Tls12 | SslProtocols.Tls13,
+                                EnabledSslProtocols = profile.Protocols,
+                                CipherSuitesPolicy = profile.CipherPolicy,
+                                AllowTlsResume = false,
                                 ClientCertificateRequired = profile.Options.Authentication != ClientAuthentication.None,
                                 RemoteCertificateValidationCallback = (_, certificate, chain, _) =>
                                 {
@@ -98,7 +103,7 @@ internal sealed class ListenerTls : IDisposable
     }
 
     private sealed record Profile(ListenerOptions Options, X509Certificate2 Server,
-        X509Certificate2Collection Roots, ClientRevocation Revocation);
+        X509Certificate2Collection Roots, ClientRevocation Revocation, SslProtocols Protocols, CipherSuitesPolicy CipherPolicy);
 }
 
 internal sealed record ConnectionState(string Listener, ClientAuthentication Authentication)

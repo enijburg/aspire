@@ -194,8 +194,11 @@ internal static class ApplicationGatewayRuntime
         {
             try
             {
-                if (!waf.Blocks(context, rule.Listener, effectiveTarget, access, logger)) return false;
-                await errors.WriteAsync(context, access, StatusCodes.Status403Forbidden, "WafBlocked");
+                var decision = await waf.EvaluateAsync(context, rule.Listener, effectiveTarget, access, logger);
+                if (decision == WafDecision.Allowed) return false;
+                await errors.WriteAsync(context, access,
+                    decision == WafDecision.RequestTooLarge ? StatusCodes.Status413PayloadTooLarge : StatusCodes.Status403Forbidden,
+                    decision == WafDecision.RequestTooLarge ? "WafRequestBodySize" : "WafBlocked");
             }
             catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
             {

@@ -1,3 +1,5 @@
+using System.Net.Security;
+using System.Security.Authentication;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -77,6 +79,8 @@ public sealed class GatewayChainTests
             .WithResourceClient("policy-fixtures", "policy-fixtures", () => Handler("apim-peer"))
             .WithResourceClient("v2-alpha", "appgw-v2", () => Handler("alpha"))
             .WithResourceClient("v2-anonymous", "appgw-v2", () => Handler(null))
+            .WithResourceClient("v2-tls12", "appgw-v2", () => Handler("alpha", SslProtocols.Tls12))
+            .WithResourceClient("v2-tls13", "appgw-v2", () => Handler("alpha", SslProtocols.Tls13))
             .WithResourceClient("v2-beta", "appgw-v2", () => Handler("beta"))
             .WithResourceClient("v2-http", "appgw-v2", () => Handler(null),
                 schemePreference: "http", endpointName: "redirect-http")
@@ -84,6 +88,12 @@ public sealed class GatewayChainTests
             .WithResourceClient("v2-b", "synthetic-gateway-b", () => Handler(null))
             .WithResourceClient("apim-health", "apim", () => new HttpClientHandler { UseProxy = false },
                 schemePreference: "http", endpointName: "health");
+
+        if (OperatingSystem.IsLinux())
+        {
+            testBuilder.WithResourceClient("v2-cipher-allowed", "appgw-v2", () => CipherHandler(TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256))
+                .WithResourceClient("v2-cipher-rejected", "appgw-v2", () => CipherHandler(TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384));
+        }
 
         try
         {
@@ -788,6 +798,68 @@ public sealed class GatewayChainTests
         Assert.AreEqual(HttpStatusCode.OK, unrelated.StatusCode);
     }
 
+    [TracedTestMethod]
+    public async Task GatewayV2_TlsPolicyNegotiatesVersionsAndRejectsUnsupportedCipher()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var tls12 = await SendV2Async("v2-tls12", "strict.synthetic.test", "/ready");
+        Assert.AreEqual(HttpStatusCode.OK, tls12.StatusCode);
+        using var tls13 = await SendV2Async("v2-tls13", "pass.synthetic.test", "/ready");
+        Assert.AreEqual(HttpStatusCode.OK, tls13.StatusCode);
+        await Assert.ThrowsAsync<HttpRequestException>(async () =>
+        {
+            using var rejected = await SendV2Async("v2-tls12", "pass.synthetic.test", "/ready");
+        });
+        if (OperatingSystem.IsLinux())
+        {
+            using var allowed = await SendV2Async("v2-cipher-allowed", "strict.synthetic.test", "/ready");
+            Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode);
+            await Assert.ThrowsAsync<HttpRequestException>(async () =>
+            {
+                using var rejected = await SendV2Async("v2-cipher-rejected", "strict.synthetic.test", "/ready");
+            });
+        }
+    }
+
+    [TracedTestMethod]
+    public async Task GatewayV2_WafBodyRulesAndLimitsPreserveForwardedPayload()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        const string form = "marker=synthetic-okay&payload=synthetic%2Bvalue";
+        using var allowed = await PostBodyAsync("/synthetic-body", form, "application/x-www-form-urlencoded");
+        Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.AreEqual(form, await allowed.Content.ReadAsStringAsync());
+        using var raw = await PostBodyAsync("/synthetic-body", "marker=synthetic-raw-deny", "application/x-www-form-urlencoded");
+        Assert.AreEqual(HttpStatusCode.Forbidden, raw.StatusCode);
+        using var json = await PostBodyAsync("/synthetic-body", """{"marker":"synthetic-arg-deny"}""", "application/json");
+        Assert.AreEqual(HttpStatusCode.Forbidden, json.StatusCode);
+        var oversized = "marker=synthetic-okay&payload=" + new string('x', 3000);
+        using var large = await PostBodyAsync("/synthetic-body", oversized, "application/x-www-form-urlencoded");
+        Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, large.StatusCode);
+        using var chunked = await PostBodyAsync("/synthetic-body", oversized, "application/x-www-form-urlencoded", chunked: true);
+        Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, chunked.StatusCode);
+        using var bypass = await PostBodyAsync("/synthetic-body", oversized, "application/x-www-form-urlencoded", allow: true);
+        Assert.AreEqual(HttpStatusCode.OK, bypass.StatusCode);
+        Assert.AreEqual(oversized, await bypass.Content.ReadAsStringAsync());
+        using var detection = await PostBodyAsync("/synthetic-detection/body", oversized, "application/x-www-form-urlencoded", chunked: true);
+        Assert.AreEqual(HttpStatusCode.OK, detection.StatusCode);
+        Assert.AreEqual(oversized, await detection.Content.ReadAsStringAsync());
+    }
+
+    private static async Task<HttpResponseMessage> PostBodyAsync(string path, string body, string mediaType,
+        bool chunked = false, bool allow = false)
+    {
+        using var client = _host!.CreateClient("v2-alpha");
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, mediaType)
+        };
+        request.Headers.Host = "strict.synthetic.test";
+        if (chunked) request.Headers.TransferEncodingChunked = true;
+        if (allow) request.Headers.Add("X-Synthetic-Waf-Mode", "synthetic-allow");
+        return await client.SendAsync(request);
+    }
+
     private static async Task WaitForV2Async(string clientName, string host, string path, HttpStatusCode expected)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -851,13 +923,14 @@ public sealed class GatewayChainTests
         throw new AssertFailedException("Expected a synthetic log delivery.");
     }
 
-    private static HttpMessageHandler Handler(string? identity)
+    private static HttpMessageHandler Handler(string? identity, SslProtocols protocols = SslProtocols.None)
     {
         var handler = new HttpClientHandler
         {
             UseProxy = false,
             AllowAutoRedirect = false,
             UseCookies = false,
+            SslProtocols = protocols,
             ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) =>
                 CertificateTrust.ValidateServer(certificate, chain, errors, _roots)
         };
@@ -866,6 +939,25 @@ public sealed class GatewayChainTests
             handler.ClientCertificates.Add(Clients[identity]);
         }
         return handler;
+    }
+
+    private static HttpMessageHandler CipherHandler(TlsCipherSuite cipher)
+    {
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        return new SocketsHttpHandler
+        {
+            UseProxy = false,
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                EnabledSslProtocols = SslProtocols.Tls12,
+                CipherSuitesPolicy = new CipherSuitesPolicy([cipher]),
+                ClientCertificates = new X509CertificateCollection { Clients["alpha"] },
+                RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                    CertificateTrust.ValidateServer(certificate, chain, errors, _roots)
+            }
+        };
     }
 
     private static async Task<HttpResponseMessage> SendAsync(string clientName,

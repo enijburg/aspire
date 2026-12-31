@@ -30,5 +30,7 @@ jobs:
         run: |
           dotnet dev-certs https
           dotnet test --solution Aspire.slnx --no-build
+      - name: Validate synthetic Azure comparison harness
+        run: python3 -m unittest discover -s scripts/conformance -v
       - name: Validate gateway packages and local image tags
         run: bash scripts/Validate-GatewayPackages.sh

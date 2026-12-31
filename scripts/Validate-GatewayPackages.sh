@@ -39,7 +39,8 @@ using Aspire.Hosting.ApiManagementSimulator;
 var builder = DistributedApplication.CreateBuilder(args);
 var apim = builder.AddApiManagementSimulator("apim").WithBackend("https://backend:8443");
 builder.AddApplicationGatewaySimulator("appgw")
-    .WithListener("secure", "synthetic.pem", "synthetic.key", authentication: "Strict")
+    .WithListener("secure", "synthetic.pem", "synthetic.key", authentication: "Strict", tlsPolicy: "synthetic-policy")
+    .WithTlsPolicy("synthetic-policy", "AppGwSslPolicy20220101S")
     .WithListenerTrust("secure", "synthetic-ca.pem")
     .WithBackendDestination("apim", "primary", apim.GetEndpoint("https"))
     .WithBackendSettings("https", hostSelection: "BackendAddress")

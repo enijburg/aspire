@@ -60,7 +60,7 @@ public sealed class ApplicationGatewayWafTests
     }
 
     [TestMethod]
-    public void PreventionTerminatesOnAllowOrBlockAndDetectionReportsWithoutBlocking()
+    public async Task PreventionTerminatesOnAllowOrBlockAndDetectionReportsWithoutBlocking()
     {
         var context = new DefaultHttpContext();
         context.Request.Path = "/synthetic";
@@ -71,19 +71,19 @@ public sealed class ApplicationGatewayWafTests
         var block = Match("block", 4, WafAction.Block);
         var definition = new WafDefinition { Mode = WafMode.Prevention, CustomRules = [block, disabled, allow, log] };
         var hits = new List<string>();
-        Assert.IsFalse(new WafPolicy(definition, TimeProvider.System).Blocks(context, (rule, action) => hits.Add(rule.Name + ":" + action)));
+        Assert.AreEqual(WafDecision.Allowed, await new WafPolicy(definition, TimeProvider.System).EvaluateAsync(context, (rule, _, action) => hits.Add(rule + ":" + action)));
         CollectionAssert.AreEqual(new[] { "log:Log", "allow:Allow" }, hits);
         allow.State = WafRuleState.Disabled;
         hits.Clear();
-        Assert.IsTrue(new WafPolicy(definition, TimeProvider.System).Blocks(context, (rule, action) => hits.Add(rule.Name + ":" + action)));
+        Assert.AreEqual(WafDecision.Blocked, await new WafPolicy(definition, TimeProvider.System).EvaluateAsync(context, (rule, _, action) => hits.Add(rule + ":" + action)));
         CollectionAssert.AreEqual(new[] { "log:Log", "block:Block" }, hits);
         definition.Mode = WafMode.Detection;
         hits.Clear();
-        Assert.IsFalse(new WafPolicy(definition, TimeProvider.System).Blocks(context, (rule, action) => hits.Add(rule.Name + ":" + action)));
+        Assert.AreEqual(WafDecision.Allowed, await new WafPolicy(definition, TimeProvider.System).EvaluateAsync(context, (rule, _, action) => hits.Add(rule + ":" + action)));
         CollectionAssert.AreEqual(new[] { "log:Detected", "block:Detected" }, hits);
         definition.Enabled = false;
         hits.Clear();
-        Assert.IsFalse(new WafPolicy(definition, TimeProvider.System).Blocks(context, (rule, action) => hits.Add(rule.Name + ":" + action)));
+        Assert.AreEqual(WafDecision.Allowed, await new WafPolicy(definition, TimeProvider.System).EvaluateAsync(context, (rule, _, action) => hits.Add(rule + ":" + action)));
         Assert.AreEqual(0, hits.Count);
     }
 
@@ -112,7 +112,7 @@ public sealed class ApplicationGatewayWafTests
     }
 
     [TestMethod]
-    public void PolicyAttachmentsHaveIndependentCountersAndRejectUnknownReferences()
+    public async Task PolicyAttachmentsHaveIndependentCountersAndRejectUnknownReferences()
     {
         var clock = new TestClock();
         var rate = Match("synthetic-rate", 1, WafAction.Block);
@@ -139,16 +139,16 @@ public sealed class ApplicationGatewayWafTests
             var context = new DefaultHttpContext();
             context.Request.Path = "/synthetic";
             var access = new GatewayAccessLog(context);
-            Assert.IsFalse(registry.Blocks(context, "first", null, access, NullLogger.Instance));
-            Assert.IsTrue(registry.Blocks(context, "first", null, access, NullLogger.Instance));
+            Assert.AreEqual(WafDecision.Allowed, await registry.EvaluateAsync(context, "first", null, access, NullLogger.Instance));
+            Assert.AreEqual(WafDecision.Blocked, await registry.EvaluateAsync(context, "first", null, access, NullLogger.Instance));
             Assert.AreEqual("synthetic", access.WafPolicyName);
             Assert.AreEqual("synthetic-rate", access.WafRuleName);
             Assert.AreEqual("Block", access.WafAction);
-            Assert.IsFalse(registry.Blocks(context, "second", null, access, NullLogger.Instance));
+            Assert.AreEqual(WafDecision.Allowed, await registry.EvaluateAsync(context, "second", null, access, NullLogger.Instance));
             var target = GatewayRouter.FindTarget(config.RoutingRules["first"], "/synthetic");
-            Assert.IsFalse(registry.Blocks(context, "first", target, access, NullLogger.Instance));
+            Assert.AreEqual(WafDecision.Allowed, await registry.EvaluateAsync(context, "first", target, access, NullLogger.Instance));
             var otherPattern = GatewayRouter.FindTarget(config.RoutingRules["first"], "/synthetic-other");
-            Assert.IsTrue(registry.Blocks(context, "first", otherPattern, access, NullLogger.Instance));
+            Assert.AreEqual(WafDecision.Blocked, await registry.EvaluateAsync(context, "first", otherPattern, access, NullLogger.Instance));
             config.Listeners["first"].WafPolicy = "unknown";
             Assert.ThrowsExactly<InvalidOperationException>(() => new WafPolicyRegistry(config, clock));
         }

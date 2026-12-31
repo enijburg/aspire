@@ -23,7 +23,7 @@ public static class ApplicationGatewayTopologyExtensions
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithListener(
         this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, string certificate, string privateKey,
         string[]? hosts = null, int port = 8443, string authentication = "None", bool enableHttp2 = false,
-        string minimumTlsVersion = "1.2", string? wafPolicy = null)
+        string? tlsPolicy = null, string? wafPolicy = null)
     {
         name = Identifier(name);
         var key = $"Listeners__{name}__";
@@ -33,12 +33,39 @@ public static class ApplicationGatewayTopologyExtensions
         Set(resource, key + "Port", Number(port));
         Set(resource, key + "Authentication", authentication);
         Set(resource, key + "EnableHttp2", enableHttp2.ToString());
-        Set(resource, key + "MinimumTlsVersion", minimumTlsVersion);
+        if (tlsPolicy is not null) Set(resource, key + "TlsPolicy", Identifier(tlsPolicy));
         if (wafPolicy is not null) Set(resource, key + "WafPolicy", Identifier(wafPolicy));
         for (var index = 0; index < (hosts?.Length ?? 0); index++)
             Set(resource, key + "Hosts__" + Number(index), hosts![index]);
         return resource;
     }
+
+    /// <summary>Registers a modern predefined frontend TLS policy.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithTlsPolicy(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, string predefinedPolicy)
+    {
+        var key = $"TlsPolicies__{Identifier(name)}__";
+        Set(resource, key + "PolicyType", "Predefined");
+        return Set(resource, key + "PolicyName", predefinedPolicy);
+    }
+
+    /// <summary>Registers a named CustomV2 frontend TLS policy; TLS 1.3 ciphers are fixed.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithCustomTlsPolicy(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, string minimumProtocolVersion,
+        params string[] cipherSuites)
+    {
+        var key = $"TlsPolicies__{Identifier(name)}__";
+        Set(resource, key + "PolicyType", "CustomV2");
+        Set(resource, key + "MinimumProtocolVersion", minimumProtocolVersion);
+        for (var index = 0; index < cipherSuites.Length; index++)
+            Set(resource, key + "CipherSuites__" + Number(index), cipherSuites[index]);
+        return resource;
+    }
+
+    /// <summary>Associates a named frontend TLS policy as the gateway default.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithGlobalTlsPolicy(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name) =>
+        Set(resource, "TlsPolicy", Identifier(name));
 
     /// <summary>Registers a plaintext HTTP listener, most commonly for HTTP-to-HTTPS redirects.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithHttpListener(

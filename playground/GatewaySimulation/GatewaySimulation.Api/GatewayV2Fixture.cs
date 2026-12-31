@@ -8,6 +8,8 @@ internal static class GatewayV2Fixture
     {
         var healthy = 1;
         app.UseWebSockets();
+        app.MapPost("/synthetic-body", EchoBodyAsync);
+        app.MapPost("/synthetic-detection/body", EchoBodyAsync);
         app.MapGet("/synthetic-backend-error", () => Results.Text("Synthetic backend error.", statusCode: 502));
         app.MapGet("/synthetic-drain-stream", async (HttpContext context) =>
         {
@@ -69,5 +71,12 @@ internal static class GatewayV2Fixture
                 certificateKey = context.Request.Headers["X-Synthetic-Certificate-Key"].ToString()
             });
         });
+    }
+
+    private static async Task EchoBodyAsync(HttpContext context)
+    {
+        using var reader = new StreamReader(context.Request.Body);
+        context.Response.ContentType = "text/plain; charset=utf-8";
+        await context.Response.WriteAsync(await reader.ReadToEndAsync(context.RequestAborted), context.RequestAborted);
     }
 }

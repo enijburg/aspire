@@ -120,11 +120,15 @@ var revokedFingerprint = revokedCertificate.GetCertHashString(System.Security.Cr
 
 var gatewayV2 = builder.AddApplicationGatewaySimulator("appgw-v2", dockerBuildContext: root)
     .WithListener("strict", Cert("appgw-v2"), Key("appgw-v2"), ["strict.synthetic.test"],
-        authentication: "Strict", enableHttp2: true, wafPolicy: "strict")
+        authentication: "Strict", enableHttp2: true, tlsPolicy: "synthetic-custom", wafPolicy: "strict")
     .WithListenerTrust("strict", Cert("client-ca"), verifyIssuerDn: true)
     .WithRevokedClientCertificates("strict", revokedFingerprint)
     .WithListener("pass", Cert("appgw-v2"), Key("appgw-v2"), ["pass.synthetic.test", "localhost"],
-        authentication: "Passthrough", enableHttp2: true)
+        authentication: "Passthrough", enableHttp2: true, tlsPolicy: "synthetic-tls13")
+    .WithTlsPolicy("synthetic-modern", "AppGwSslPolicy20220101S")
+    .WithGlobalTlsPolicy("synthetic-modern")
+    .WithCustomTlsPolicy("synthetic-custom", "1.2", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256")
+    .WithCustomTlsPolicy("synthetic-tls13", "1.3")
     .WithHttpListener("redirect-http", 8081, ["strict.synthetic.test"])
     .WithGatewayListenerEndpoint("redirect-http", 8081, protocol: "http")
     .WithBackendMembershipDirectory(membershipDirectory)

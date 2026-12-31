@@ -35,18 +35,21 @@ internal sealed partial class GatewayAccessLog(HttpContext context)
         Activity.Current?.SetTag("appgw.waf.policy", WafPolicyName);
         Activity.Current?.SetTag("appgw.waf.rule", WafRuleName);
         Activity.Current?.SetTag("appgw.waf.action", WafAction);
+        var handshake = context.Features.Get<ITlsHandshakeFeature>();
+        Activity.Current?.SetTag("appgw.tls.protocol", handshake?.Protocol.ToString());
+        Activity.Current?.SetTag("appgw.tls.cipher_suite", handshake?.NegotiatedCipherSuite?.ToString());
         if (!enabled) return;
         Write(logger, TransactionId, ListenerName, RuleName, BackendPoolName, BackendSettingName, BackendMember,
             context.Request.Method, context.Request.Protocol, _originalHost, _originalPath,
             context.Response.StatusCode, BackendStatus, duration, ErrorInfo, ClientCertificateVerification,
             context.Connection.RemoteIpAddress?.ToString(), context.Connection.RemotePort,
-            context.Features.Get<ITlsHandshakeFeature>()?.Protocol.ToString());
+            handshake?.Protocol.ToString(), handshake?.NegotiatedCipherSuite?.ToString());
     }
 
     [LoggerMessage(EventId = 200, Level = LogLevel.Information,
-        Message = "ApplicationGatewayAccessLog TransactionId={TransactionId} ListenerName={ListenerName} RuleName={RuleName} BackendPoolName={BackendPoolName} BackendSettingName={BackendSettingName} BackendMember={BackendMember} HttpMethod={HttpMethod} HttpVersion={HttpVersion} OriginalHost={OriginalHost} RequestUri={RequestUri} HttpStatus={HttpStatus} BackendStatus={BackendStatus} TimeTaken={TimeTaken} ErrorInfo={ErrorInfo} SslClientVerify={SslClientVerify} ClientIp={ClientIp} ClientPort={ClientPort} SslProtocol={SslProtocol}")]
+        Message = "ApplicationGatewayAccessLog TransactionId={TransactionId} ListenerName={ListenerName} RuleName={RuleName} BackendPoolName={BackendPoolName} BackendSettingName={BackendSettingName} BackendMember={BackendMember} HttpMethod={HttpMethod} HttpVersion={HttpVersion} OriginalHost={OriginalHost} RequestUri={RequestUri} HttpStatus={HttpStatus} BackendStatus={BackendStatus} TimeTaken={TimeTaken} ErrorInfo={ErrorInfo} SslClientVerify={SslClientVerify} ClientIp={ClientIp} ClientPort={ClientPort} SslProtocol={SslProtocol} SslCipher={SslCipher}")]
     private static partial void Write(ILogger logger, string transactionId, string? listenerName, string? ruleName,
         string? backendPoolName, string? backendSettingName, string? backendMember, string httpMethod, string httpVersion,
         string originalHost, string requestUri, int httpStatus, int? backendStatus, double timeTaken, string? errorInfo,
-        string? sslClientVerify, string? clientIp, int clientPort, string? sslProtocol);
+        string? sslClientVerify, string? clientIp, int clientPort, string? sslProtocol, string? sslCipher);
 }
