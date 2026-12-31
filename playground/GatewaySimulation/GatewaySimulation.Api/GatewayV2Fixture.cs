@@ -73,9 +73,10 @@ internal static class GatewayV2Fixture
         });
     }
 
-    private static async Task<IResult> EchoBodyAsync(HttpContext context)
+    private static async Task EchoBodyAsync(HttpContext context)
     {
         using var reader = new StreamReader(context.Request.Body);
-        return Results.Text(await reader.ReadToEndAsync(context.RequestAborted));
+        context.Response.ContentType = "text/plain; charset=utf-8";
+        await context.Response.WriteAsync(await reader.ReadToEndAsync(context.RequestAborted), context.RequestAborted);
     }
 }
