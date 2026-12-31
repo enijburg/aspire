@@ -2,9 +2,11 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Version>$(GatewaySimulatorVersion)</Version>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting" />
+    <None Update="README.md" Pack="true" PackagePath="\" />
     <AssemblyMetadata Include="GatewaySimulatorImageTag" Value="$(GatewaySimulatorVersion)" />
     <Compile Include="../Shared/GatewaySimulatorHosting.cs" Link="GatewaySimulatorHosting.cs" />
   </ItemGroup>

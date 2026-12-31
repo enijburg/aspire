@@ -2,6 +2,8 @@ name: Validate
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -32,5 +34,31 @@ jobs:
           dotnet test --solution Aspire.slnx --no-build
       - name: Validate synthetic Azure comparison harness
         run: python3 -m unittest discover -s scripts/conformance -v
-      - name: Validate gateway packages and local image tags
-        run: bash scripts/Validate-GatewayPackages.sh
+      - name: Qualify gateway packages and built simulator images
+        run: bash scripts/Validate-GatewayPackages.sh "$RUNNER_TEMP/gateway-release"
+      - name: Retain qualified release evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-release-evidence
+          path: ${{ runner.temp }}/gateway-release/
+          if-no-files-found: error
+
+  windows:
+    name: Windows native build and gateway unit tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+      - name: Restore and build
+        shell: pwsh
+        run: |
+          dotnet restore Aspire.slnx
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build Aspire.slnx --no-restore
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run gateway tests that do not start Linux containers
+        shell: pwsh
+        run: dotnet run --project playground/GatewaySimulation/GatewaySimulation.Tests/GatewaySimulation.Tests.csproj --no-build -- --filter "FullyQualifiedName!~GatewayChainTests"
