@@ -120,7 +120,7 @@ var revokedFingerprint = revokedCertificate.GetCertHashString(System.Security.Cr
 
 var gatewayV2 = builder.AddApplicationGatewaySimulator("appgw-v2", dockerBuildContext: root)
     .WithListener("strict", Cert("appgw-v2"), Key("appgw-v2"), ["strict.synthetic.test"],
-        authentication: "Strict", enableHttp2: true)
+        authentication: "Strict", enableHttp2: true, wafPolicy: "strict")
     .WithListenerTrust("strict", Cert("client-ca"), verifyIssuerDn: true)
     .WithRevokedClientCertificates("strict", revokedFingerprint)
     .WithListener("pass", Cert("appgw-v2"), Key("appgw-v2"), ["pass.synthetic.test", "localhost"],
@@ -140,6 +140,11 @@ var gatewayV2 = builder.AddApplicationGatewaySimulator("appgw-v2", dockerBuildCo
     .WithHealthProbe("ready", "/synthetic-health", host: "backend", intervalSeconds: 1, timeoutSeconds: 2,
         unhealthyThreshold: 1, bodyContains: "synthetic-ready")
     .WithRewriteRuleSet("synthetic", Path.Combine(builder.AppHostDirectory, "synthetic-gateway-rewrite.json"))
+    .WithRewriteRuleSet("header-only", Path.Combine(builder.AppHostDirectory, "synthetic-waf-header-rewrite.json"))
+    .WithWafPolicy("global", Path.Combine(builder.AppHostDirectory, "synthetic-waf-global.json"))
+    .WithWafPolicy("strict", Path.Combine(builder.AppHostDirectory, "synthetic-waf-strict.json"))
+    .WithWafPolicy("detection", Path.Combine(builder.AppHostDirectory, "synthetic-waf-detection.json"))
+    .WithGlobalWafPolicy("global")
     .WithCustomErrorPage(502, Path.Combine(builder.AppHostDirectory, "synthetic-error-global.html"))
     .WithCustomErrorPage(502, Path.Combine(builder.AppHostDirectory, "synthetic-error-strict.html"), "strict")
     .WithCustomErrorPage(400, Path.Combine(builder.AppHostDirectory, "synthetic-error-strict.html"), "strict")
@@ -151,6 +156,8 @@ var gatewayV2 = builder.AddApplicationGatewaySimulator("appgw-v2", dockerBuildCo
     .WithPathRule("strict-rule", 20, ["/redirect/*"], redirect: "internal")
     .WithPathRule("strict-rule", 30, ["/external/*"], redirect: "external")
     .WithPathRule("strict-rule", 10, ["/secondary/*"], "secondary", "secondary")
+    .WithPathRule("strict-rule", 40, ["/synthetic-detection/*"], "primary", "standard", wafPolicy: "detection")
+    .WithPathRule("strict-rule", 50, ["/synthetic-pre-rewrite/*"], "primary", "standard", "header-only")
     .WithRoutingRule("pass-rule", "pass", 20, "primary", "standard", "synthetic")
     .WithPathRule("pass-rule", 10, ["/secondary/*"], "secondary", "secondary")
     .WithExternalHttpsEndpoint()

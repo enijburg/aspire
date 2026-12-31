@@ -3,7 +3,7 @@ using Aspire.ApplicationGatewaySimulator.Features.Configuration;
 namespace Aspire.ApplicationGatewaySimulator.Features.Routing;
 
 internal sealed record Target(string? Pool, string? Settings, string? RewriteRuleSet, string? MatchedPattern,
-    string? Redirect = null);
+    string? Redirect = null, int PathIndex = -1);
 
 internal sealed class GatewayRouter(GatewayConfiguration configuration)
 {
@@ -33,11 +33,12 @@ internal sealed class GatewayRouter(GatewayConfiguration configuration)
 
     internal static Target? FindTarget(RuleOptions rule, string path)
     {
-        foreach (var pathRule in rule.Paths)
+        for (var index = 0; index < rule.Paths.Length; index++)
         {
+            var pathRule = rule.Paths[index];
             var pattern = pathRule.Patterns.FirstOrDefault(value => PathMatches(value, path));
             if (pattern is not null)
-                return new(pathRule.Pool, pathRule.Settings, pathRule.Redirect is null ? pathRule.RewriteRuleSet ?? rule.RewriteRuleSet : null, pattern, pathRule.Redirect);
+                return new(pathRule.Pool, pathRule.Settings, pathRule.Redirect is null ? pathRule.RewriteRuleSet ?? rule.RewriteRuleSet : null, pattern, pathRule.Redirect, index);
         }
         return rule.Redirect is not null ? new(null, null, null, null, rule.Redirect) :
             rule.Pool is not null && rule.Settings is not null ?

@@ -23,7 +23,7 @@ public static class ApplicationGatewayTopologyExtensions
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithListener(
         this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, string certificate, string privateKey,
         string[]? hosts = null, int port = 8443, string authentication = "None", bool enableHttp2 = false,
-        string minimumTlsVersion = "1.2")
+        string minimumTlsVersion = "1.2", string? wafPolicy = null)
     {
         name = Identifier(name);
         var key = $"Listeners__{name}__";
@@ -34,6 +34,7 @@ public static class ApplicationGatewayTopologyExtensions
         Set(resource, key + "Authentication", authentication);
         Set(resource, key + "EnableHttp2", enableHttp2.ToString());
         Set(resource, key + "MinimumTlsVersion", minimumTlsVersion);
+        if (wafPolicy is not null) Set(resource, key + "WafPolicy", Identifier(wafPolicy));
         for (var index = 0; index < (hosts?.Length ?? 0); index++)
             Set(resource, key + "Hosts__" + Number(index), hosts![index]);
         return resource;
@@ -41,10 +42,11 @@ public static class ApplicationGatewayTopologyExtensions
 
     /// <summary>Registers a plaintext HTTP listener, most commonly for HTTP-to-HTTPS redirects.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithHttpListener(
-        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, int port, string[]? hosts = null)
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, int port, string[]? hosts = null, string? wafPolicy = null)
     {
         var key = $"Listeners__{Identifier(name)}__";
         Set(resource, key + "Protocol", "Http");
+        if (wafPolicy is not null) Set(resource, key + "WafPolicy", Identifier(wafPolicy));
         Set(resource, key + "Port", Number(port));
         for (var index = 0; index < (hosts?.Length ?? 0); index++)
             Set(resource, key + "Hosts__" + Number(index), hosts![index]);
@@ -153,10 +155,11 @@ public static class ApplicationGatewayTopologyExtensions
     /// <summary>Registers an ordered path rule within a listener's path map.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithPathRule(
         this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string rule, int order,
-        string[] patterns, string? pool = null, string? settings = null, string? rewriteRuleSet = null, string? redirect = null)
+        string[] patterns, string? pool = null, string? settings = null, string? rewriteRuleSet = null, string? redirect = null, string? wafPolicy = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(order);
         var key = $"RoutingRules__{Identifier(rule)}__Paths__{Number(order)}__";
+        if (wafPolicy is not null) Set(resource, key + "WafPolicy", Identifier(wafPolicy));
         if (pool is not null) Set(resource, key + "Pool", Identifier(pool));
         if (settings is not null) Set(resource, key + "Settings", Identifier(settings));
         if (rewriteRuleSet is not null) Set(resource, key + "RewriteRuleSet", Identifier(rewriteRuleSet));
@@ -227,6 +230,17 @@ public static class ApplicationGatewayTopologyExtensions
         if (bodyContains is not null) Set(resource, key + "BodyContains", bodyContains);
         return resource;
     }
+
+    /// <summary>Mounts a named, read-only JSON custom WAF policy.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithWafPolicy(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name, string path) =>
+        GatewaySimulatorHosting.Mount(resource, path, $"/gateway/{Identifier(name)}-waf.json",
+            Prefix + $"WafPolicyFiles__{name}");
+
+    /// <summary>Associates a named WAF policy globally; listener and path policies override it.</summary>
+    public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithGlobalWafPolicy(
+        this IResourceBuilder<ApplicationGatewaySimulatorResource> resource, string name) =>
+        Set(resource, "WafPolicy", Identifier(name));
 
     /// <summary>Mounts a read-only JSON rewrite rule set.</summary>
     public static IResourceBuilder<ApplicationGatewaySimulatorResource> WithRewriteRuleSet(

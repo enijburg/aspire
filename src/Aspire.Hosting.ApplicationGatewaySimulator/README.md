@@ -265,6 +265,74 @@ timeout. Revocation can be exercised deterministically using
 strict listener. This uses certificate SHA-256 fingerprints, not network
 OCSP/CRL lookups.
 
+### Custom WAF policies (development-only subset)
+
+Mount a named policy with `WithWafPolicy("synthetic", "synthetic-waf.json")`.
+Use `WithGlobalWafPolicy("synthetic")` for the whole gateway, or pass
+`wafPolicy: "synthetic"` to `WithListener`, `WithHttpListener` or
+`WithPathRule`. The most specific attachment replaces (does not merge)
+the inherited policy. Each listener and explicitly associated path maintains
+its own counters, even if they reuse the same policy definition.
+
+```json
+{
+  "mode": "Prevention",
+  "customRules": [
+    {
+      "name": "synthetic-block",
+      "priority": 10,
+      "ruleType": "MatchRule",
+      "action": "Block",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {"variableName": "RequestHeaders", "selector": "X-Synthetic-Mode"}
+          ],
+          "operator": "Equal",
+          "matchValues": ["synthetic-block"],
+          "transforms": ["Lowercase"]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Rules evaluate in ascending unique priority (1–100). Conditions combine
+with AND; match variables and values combine with OR. Negation applies
+per variable. `Allow` and `Block` stop further custom evaluation;
+`Log` continues. Prevention blocks with gateway-generated 403;
+Detection records matches without blocking. Disabled policies or rules do
+not evaluate. A WAF Allow never bypasses listener authentication.
+Header-only rewrites evaluate WAF before changing headers; URL/query
+rewrite sets evaluate afterwards using the effective routing target.
+
+Supported variables: RemoteAddr (actual socket), RequestMethod, RequestUri,
+QueryString, RequestHeaders and RequestCookies (selected by name).
+Supported operators: Equal, Any, Contains, BeginsWith, EndsWith, Regex and
+IPMatch (IPv4/IPv6 address or CIDR). Regex is a bounded non-backtracking
+.NET subset. Transforms: Lowercase, Uppercase, Trim, UrlDecode, UrlEncode,
+RemoveNulls and HtmlEntityDecode. Comparisons are ordinal and case-sensitive
+unless transformed. Unknown settings and invalid references fail at startup.
+
+RateLimitRule uses `rateLimitThreshold` (1–1000),
+`rateLimitDurationMinutes` (1 or 5) and `groupBy` (ClientAddr or None);
+actions Block and Log are supported. A bounded, process-local sliding
+window admits up to the threshold, then matches subsequent requests until
+accepted timestamps expire. At most 10 rate rules per policy and 256
+groups per rule/attachment are supported; untracked groups at capacity
+match until existing groups expire. This is intentionally deterministic,
+not Azure's distributed or approximate throttling algorithm.
+Structured ApplicationGatewayFirewallLog records contain transaction ID,
+listener, policy, rule, priority and result, without matched values.
+WAF metadata is correlated with the gateway OTEL trace.
+
+The custom WAF subset is a functional integration-test simulator, **not a
+security product**. No managed DRS/CRS signatures, body or multipart inspection,
+geo rules, managed exclusions, JavaScript challenges, CAPTCHA, XFF-based
+rate grouping, or real cloud WAF protection are implemented. Unsupported
+configuration is rejected rather than silently simulated.
+
 ### Deliberate limits
 
 This is not a full Azure implementation. Strict certificate checks use the
@@ -273,6 +341,6 @@ Outgoing peer mTLS is available only through the explicit simulator extension.
 The gateway supports HTTP and HTTPS data listeners (HTTP backend is opt-in).
 Wildcard host matching is limited to leading `*.`; probe body scanning is
 bounded to 64 KiB of text. Azure exact PEM formatting, all RE2 constructs,
-multi-instance probe timing, JA4, WAF and infrastructure behavior are not
+multi-instance probe timing, JA4, managed WAF and infrastructure behavior are not
 claimed. Verify deployment-specific TLS/status behavior on the actual
 gateway. See the [playground](../../playground/GatewaySimulation/README.md).

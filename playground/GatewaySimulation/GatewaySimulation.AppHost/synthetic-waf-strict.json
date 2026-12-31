@@ -1,0 +1,108 @@
+{
+  "mode": "Prevention",
+  "customRules": [
+    {
+      "name": "synthetic-observe",
+      "priority": 5,
+      "ruleType": "MatchRule",
+      "action": "Log",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {
+              "variableName": "QueryString"
+            }
+          ],
+          "operator": "Contains",
+          "matchValues": [
+            "synthetic-observe"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "synthetic-allow",
+      "priority": 10,
+      "ruleType": "MatchRule",
+      "action": "Allow",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {
+              "variableName": "RequestHeaders",
+              "selector": "X-Synthetic-Waf-Mode"
+            }
+          ],
+          "operator": "Equal",
+          "matchValues": [
+            "synthetic-allow"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "synthetic-block",
+      "priority": 20,
+      "ruleType": "MatchRule",
+      "action": "Block",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {
+              "variableName": "RequestHeaders",
+              "selector": "X-Synthetic-Waf"
+            }
+          ],
+          "operator": "Equal",
+          "matchValues": [
+            "synthetic-block"
+          ],
+          "transforms": [
+            "Lowercase"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "synthetic-rewritten",
+      "priority": 30,
+      "ruleType": "MatchRule",
+      "action": "Block",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {
+              "variableName": "RequestUri"
+            }
+          ],
+          "operator": "BeginsWith",
+          "matchValues": [
+            "/synthetic-waf-destination"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "synthetic-rate",
+      "priority": 40,
+      "ruleType": "RateLimitRule",
+      "action": "Block",
+      "matchConditions": [
+        {
+          "matchVariables": [
+            {
+              "variableName": "RequestUri"
+            }
+          ],
+          "operator": "BeginsWith",
+          "matchValues": [
+            "/synthetic-rate"
+          ]
+        }
+      ],
+      "rateLimitThreshold": 2,
+      "rateLimitDurationMinutes": 1,
+      "groupBy": "None"
+    }
+  ]
+}

@@ -169,3 +169,14 @@ drain generations, redirect components, scoped affinity tokens, revocation
 configuration and structured access records without query or header values.
 The membership file, certificates and all fixture payloads are synthetic;
 the tests restore pool membership and health after mutation.
+
+
+### Custom WAF qualification
+
+Synthetic global, strict-listener and detection-path WAF definitions exercise
+policy override, allow/block/log ordering, detection vs prevention, pre-header
+and post-URL rewrite evaluation, and deterministic local rate-limit behavior.
+Unit tests exercise selector transformations and negation, socket IP/CIDR,
+rate expiry and cardinality bounds, attachment-isolated counters, invalid
+configuration and disabled rules. No production policy or managed WAF signatures
+are included.
