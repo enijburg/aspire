@@ -1,10 +1,9 @@
-using Aspire.GatewaySimulators;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace Aspire.ApiManagementSimulator;
 
 // YARP owns HTTP proxying. Policy code can select only registered destinations.
-internal sealed class BackendExecutor(GatewayOptions options, IHttpForwarder forwarder, HttpMessageInvoker client)
+internal sealed class BackendExecutor(ApimGatewayOptions options, IHttpForwarder forwarder, HttpMessageInvoker client)
 {
     private static readonly PolicyTransformer Transformer = new();
 

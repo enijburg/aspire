@@ -1,4 +1,3 @@
-using Aspire.GatewaySimulators;
 using Microsoft.AspNetCore.Routing;
 
 namespace Aspire.ApiManagementSimulator;

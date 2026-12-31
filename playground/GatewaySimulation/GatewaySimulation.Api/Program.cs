@@ -2,7 +2,7 @@ using Aspire.GatewaySimulators;
 using GatewaySimulation.Api;
 
 var builder = WebApplication.CreateBuilder(args);
-var options = builder.Configuration.GetSection("Gateway").Get<GatewayOptions>() ?? new();
+var options = builder.Configuration.GetSection("Gateway").Get<GatewayListenerOptions>() ?? new();
 var gatewayFixture = builder.Configuration.GetValue<bool>("SyntheticFixture:GatewayV2");
 if (!gatewayFixture && (!options.RequireClientCertificate || string.IsNullOrWhiteSpace(options.TrustedClientCertificate)))
 {

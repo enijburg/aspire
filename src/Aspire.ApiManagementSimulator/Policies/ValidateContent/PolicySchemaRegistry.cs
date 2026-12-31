@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Aspire.GatewaySimulators;
 using Json.Schema;
 
 namespace Aspire.ApiManagementSimulator;
@@ -18,7 +17,7 @@ internal sealed class PolicySchemaRegistry
     private readonly Dictionary<(string Id, string Reference, bool? Additional), JsonSchema> _compiled = new();
     private readonly string? _defaultId;
 
-    internal PolicySchemaRegistry(GatewayOptions options)
+    internal PolicySchemaRegistry(ApimGatewayOptions options)
     {
         if (options.PolicySchemaFiles.Count > 64)
             throw InvalidSchema();

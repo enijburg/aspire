@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using Aspire.ApiManagementSimulator;
-using Aspire.GatewaySimulators;
 using Microsoft.AspNetCore.Http;
 
 namespace GatewaySimulation.Tests;
@@ -218,7 +217,7 @@ public sealed class PolicyCorrectnessTests
               <set-header name="X-Order" exists-action="append"><value>local-after</value></set-header>
             </outbound></policies>
             """);
-        var options = new GatewayOptions { PolicyOperations = new()
+        var options = new ApimGatewayOptions { PolicyOperations = new()
         {
             ["synthetic-put"] = new() { Method = "PUT", Path = "/api/synthetic/{reference}", PolicyFile = opFile },
             ["synthetic-get"] = new() { Method = "GET", Path = "/api/synthetic/fixed" },
@@ -257,7 +256,7 @@ public sealed class PolicyCorrectnessTests
     public void Operations_RejectAmbiguityAndMissingInheritedIngress()
     {
         using var fixture = new Fixture();
-        var options = new GatewayOptions { PolicyOperations = new()
+        var options = new ApimGatewayOptions { PolicyOperations = new()
         {
             ["synthetic-first"] = new() { Method = "PUT", Path = "/api/{first}/fixed" },
             ["synthetic-second"] = new() { Method = "PUT", Path = "/api/fixed/{second}" }
@@ -280,7 +279,7 @@ public sealed class PolicyCorrectnessTests
             "$id":"https://synthetic.invalid/envelope","$defs":{"quantity":{"type":"integer"}},
             "type":"object","properties":{"quantity":{"$ref":"#/$defs/quantity"}}}}}}
             """);
-        var options = new GatewayOptions { PolicySchemaFiles = new() { ["synthetic"] = schema } };
+        var options = new ApimGatewayOptions { PolicySchemaFiles = new() { ["synthetic"] = schema } };
         Assert.ThrowsExactly<InvalidOperationException>(() => fixture.Policy($"""
             <validate-content unspecified-content-type-action="prevent" max-size="1024" size-exceeded-action="prevent">
               <content type="application/json" validate-as="json" schema-id="synthetic" schema-ref="{reference}" action="prevent"/>
@@ -315,7 +314,7 @@ public sealed class PolicyCorrectnessTests
         }
 
         internal InboundPolicy Policy(string inbound, string outbound = "", string onError = "",
-            string? protectedHeader = null, GatewayOptions? options = null) =>
+            string? protectedHeader = null, ApimGatewayOptions? options = null) =>
             InboundPolicy.Load(Write("policy.xml",
                 $"<policies><inbound>{inbound}</inbound><outbound>{outbound}</outbound><on-error>{onError}</on-error></policies>"),
                 protectedHeader, options: options);

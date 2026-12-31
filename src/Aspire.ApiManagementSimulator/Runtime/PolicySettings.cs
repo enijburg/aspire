@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Aspire.GatewaySimulators;
 
 namespace Aspire.ApiManagementSimulator;
 
@@ -7,9 +6,9 @@ internal sealed partial class PolicySettings
 {
     internal const int MaxBodyBytes = 1024 * 1024;
     private readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
-    internal GatewayOptions Options { get; }
+    internal ApimGatewayOptions Options { get; }
 
-    internal PolicySettings(GatewayOptions options)
+    internal PolicySettings(ApimGatewayOptions options)
     {
         Options = options;
         foreach (var (name, value) in options.NamedValues)

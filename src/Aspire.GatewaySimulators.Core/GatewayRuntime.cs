@@ -1,49 +1,18 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
-using Yarp.ReverseProxy.Forwarder;
 
 namespace Aspire.GatewaySimulators;
 
-/// <summary>Shared, independently runnable reverse-proxy plumbing for the simulators.</summary>
+/// <summary>Shared telemetry and health-plane isolation for the simulators.</summary>
 public static class GatewayRuntime
 {
-    /// <summary>Runs a policy-directed gateway using YARP direct forwarding and shared TLS configuration.</summary>
-    public static async Task RunDirectAsync(string[] args, Action<GatewayOptions> configure,
-        Func<GatewayOptions, IHttpForwarder, HttpMessageInvoker, ILogger, RequestDelegate> createHandler,
-        string? policyTelemetryName = null)
-    {
-        var builder = WebApplication.CreateBuilder(args);
-        var options = builder.Configuration.GetSection("Gateway").Get<GatewayOptions>() ?? new();
-        configure(options);
-        Validate(options);
-        using var tls = new GatewayTls();
-        tls.Configure(builder, options);
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
-            AutomaticDecompression = System.Net.DecompressionMethods.None,
-            EnableMultipleHttp2Connections = true,
-            ConnectTimeout = TimeSpan.FromSeconds(options.BackendTimeoutSeconds)
-        };
-        using var client = new HttpMessageInvoker(handler);
-        tls.CreateBackendConfiguration(options.BackendCa, options.BackendClientCertificate, options.BackendClientKey)(handler);
-        builder.Services.AddHttpForwarder();
-        ConfigureTelemetry(builder, policyTelemetryName);
-        var app = builder.Build();
-        UseHealthListener(app);
-        var execute = createHandler(options, app.Services.GetRequiredService<IHttpForwarder>(), client, app.Logger);
-        app.Map(options.RoutePrefix.TrimEnd('/') + "/{**catch-all}", execute);
-        await app.RunAsync();
-    }
-
     /// <summary>Configures OpenTelemetry using the standard Aspire OTLP environment variables.</summary>
-    public static void ConfigureTelemetry(WebApplicationBuilder builder, string? policyTelemetryName = null)
+    public static void ConfigureTelemetry(WebApplicationBuilder builder, string? telemetryName = null)
     {
         builder.Logging.AddOpenTelemetry(options =>
         {
@@ -57,17 +26,17 @@ public static class GatewayRuntime
                 tracing.AddAspNetCoreInstrumentation(options =>
                     options.Filter = context => context.Connection.LocalPort != GatewayTls.HealthPort)
                     .AddHttpClientInstrumentation();
-                if (policyTelemetryName is not null)
+                if (telemetryName is not null)
                 {
-                    tracing.AddSource(policyTelemetryName);
+                    tracing.AddSource(telemetryName);
                 }
             })
             .WithMetrics(metrics =>
             {
                 metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddRuntimeInstrumentation();
-                if (policyTelemetryName is not null)
+                if (telemetryName is not null)
                 {
-                    metrics.AddMeter(policyTelemetryName);
+                    metrics.AddMeter(telemetryName);
                 }
             });
 
@@ -103,45 +72,5 @@ public static class GatewayRuntime
 
             await next(context);
         });
-    }
-
-    internal static void Validate(GatewayOptions options)
-    {
-        ValidateBackendAddress(options, options.BackendAddress);
-        foreach (var address in options.PolicyBackends.Values) ValidateBackendAddress(options, address);
-        if (options.BackendTimeoutSeconds is < 1 or > 600 ||
-            !options.RoutePrefix.StartsWith('/') || options.RoutePrefix.Contains('{') ||
-            options.RoutePrefix.Contains('}') || options.RoutePrefix.Contains('?'))
-        {
-            throw new InvalidOperationException("Invalid route prefix or backend timeout.");
-        }
-        if (options.SyntheticKeyHeader is not null &&
-            (!SyntheticKey.IsHeaderName(options.SyntheticKeyHeader) ||
-             !options.SyntheticKeyHeader.StartsWith("X-", StringComparison.OrdinalIgnoreCase) ||
-             options.SyntheticKeyHeader.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new InvalidOperationException("Synthetic key header must be a dedicated X- header.");
-        }
-    }
-    private static void ValidateBackendAddress(GatewayOptions options, string? address)
-    {
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var backend) ||
-            (backend.Scheme != "https" && backend.Scheme != "http") ||
-            !string.IsNullOrEmpty(backend.UserInfo) || !string.IsNullOrEmpty(backend.Fragment) ||
-            !string.IsNullOrEmpty(backend.Query))
-        {
-            throw new InvalidOperationException("A valid absolute HTTP(S) backend address is required.");
-        }
-        if (backend.Scheme == "http" && !options.AllowInsecureHttpBackend)
-        {
-            throw new InvalidOperationException("Plaintext HTTP backends require explicit local-test opt-in.");
-        }
-        if (backend.Scheme != "https" &&
-            (!string.IsNullOrWhiteSpace(options.BackendCa) ||
-             !string.IsNullOrWhiteSpace(options.BackendClientCertificate) ||
-             !string.IsNullOrWhiteSpace(options.BackendClientKey)))
-        {
-            throw new InvalidOperationException("Backend TLS options require an HTTPS backend.");
-        }
     }
 }

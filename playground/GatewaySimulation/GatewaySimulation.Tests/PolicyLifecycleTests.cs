@@ -1,6 +1,5 @@
 using System.Text;
 using Aspire.ApiManagementSimulator;
-using Aspire.GatewaySimulators;
 using Microsoft.AspNetCore.Http;
 
 namespace GatewaySimulation.Tests;
@@ -24,7 +23,7 @@ public sealed class PolicyLifecycleTests
               </choose>
             </inbound></policies>
             """);
-        var options = new GatewayOptions { NamedValues = new() { ["Enabled"] = "true" } };
+        var options = new ApimGatewayOptions { NamedValues = new() { ["Enabled"] = "true" } };
         var policy = InboundPolicy.Load(config.Path, null, options: options);
         var first = Context("""{"clientCode":"synthetic-body"}""");
         Assert.IsTrue(await policy.ApplyAsync(first));
@@ -60,7 +59,7 @@ public sealed class PolicyLifecycleTests
             </inbound></policies>
             """);
         const string data = "\" + System.IO.File.ReadAllText(\"synthetic\") + \"";
-        var options = new GatewayOptions { NamedValues = new() { ["SyntheticValue"] = data } };
+        var options = new ApimGatewayOptions { NamedValues = new() { ["SyntheticValue"] = data } };
         var context = Context();
         Assert.IsTrue(await InboundPolicy.Load(config.Path, null, options: options).ApplyAsync(context));
         Assert.AreEqual(data, context.Request.Headers["X-Result"].ToString());
@@ -157,7 +156,7 @@ public sealed class PolicyLifecycleTests
     [TestMethod]
     public async Task SecondaryDestinations_RequireExactOriginAndPath()
     {
-        await using var services = new PolicyServices(new GatewayOptions
+        await using var services = new PolicyServices(new ApimGatewayOptions
         {
             PolicyEndpoints = new() { ["Synthetic"] = "https://fixture.invalid/synthetic" }
         }, TimeProvider.System);

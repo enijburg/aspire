@@ -10,7 +10,16 @@ internal static class GatewayV2Fixture
         app.UseWebSockets();
         app.MapPost("/synthetic-body", EchoBodyAsync);
         app.MapPost("/synthetic-detection/body", EchoBodyAsync);
-        app.MapGet("/synthetic-backend-error", () => Results.Text("Synthetic backend error.", statusCode: 502));
+        app.MapGet("/synthetic-backend-error", (HttpContext context) =>
+        {
+            SetSyntheticCookies(context);
+            return Results.Text("Synthetic backend error.", statusCode: 502);
+        });
+        app.MapGet("/synthetic-affinity-cookie", (HttpContext context) =>
+        {
+            SetSyntheticCookies(context);
+            return Results.Ok();
+        });
         app.MapGet("/synthetic-drain-stream", async (HttpContext context) =>
         {
             context.Response.ContentType = "text/plain";
@@ -71,6 +80,13 @@ internal static class GatewayV2Fixture
                 certificateKey = context.Request.Headers["X-Synthetic-Certificate-Key"].ToString()
             });
         });
+    }
+
+    private static void SetSyntheticCookies(HttpContext context)
+    {
+        context.Response.Cookies.Append("ApplicationGatewayAffinity", "synthetic-spoof");
+        context.Response.Cookies.Append("applicationgatewayaffinitycors", "synthetic-spoof");
+        context.Response.Cookies.Append("SyntheticApplication", "synthetic-value");
     }
 
     private static async Task EchoBodyAsync(HttpContext context)

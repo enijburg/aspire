@@ -1,6 +1,5 @@
 using System.Text;
 using Aspire.ApiManagementSimulator;
-using Aspire.GatewaySimulators;
 using Microsoft.AspNetCore.Http;
 
 namespace GatewaySimulation.Tests;
@@ -12,7 +11,7 @@ public sealed class PolicyCompositionTests
     public async Task ApiAndProductPolicies_InheritAndExpandFragments()
     {
         using var fixture = new Fixture();
-        var options = new GatewayOptions
+        var options = new ApimGatewayOptions
         {
             PolicyFragments = new() { ["synthetic-fragment"] = fixture.Write("fragment.xml",
                 """<fragment><set-header name="X-Scope" exists-action="append"><value>fragment</value></set-header></fragment>""") },
@@ -45,7 +44,7 @@ public sealed class PolicyCompositionTests
     public void Fragments_RejectCyclesEvenWhenUnused()
     {
         using var fixture = new Fixture();
-        var options = new GatewayOptions { PolicyFragments = new()
+        var options = new ApimGatewayOptions { PolicyFragments = new()
         {
             ["synthetic-a"] = fixture.Write("a.xml", """<fragment><include-fragment fragment-id="synthetic-b"/></fragment>"""),
             ["synthetic-b"] = fixture.Write("b.xml", """<fragment><include-fragment fragment-id="synthetic-a"/></fragment>""")
@@ -57,7 +56,7 @@ public sealed class PolicyCompositionTests
     public void ApiRegistration_RejectsOperationOutsideApiPrefix()
     {
         using var fixture = new Fixture();
-        var options = new GatewayOptions
+        var options = new ApimGatewayOptions
         {
             PolicyApis = new() { ["synthetic-api"] = new() { PathPrefix = "/api/synthetic" } },
             PolicyOperations = new() { ["synthetic-op"] = new() { Method = "GET", Path = "/api/test", ApiId = "synthetic-api" } }
@@ -69,7 +68,7 @@ public sealed class PolicyCompositionTests
     public async Task BackendSelection_OnlyAllowsRegisteredDestinations()
     {
         using var fixture = new Fixture();
-        var options = new GatewayOptions { PolicyBackends = new() { ["synthetic-backend"] = "https://synthetic.invalid" } };
+        var options = new ApimGatewayOptions { PolicyBackends = new() { ["synthetic-backend"] = "https://synthetic.invalid" } };
         var policy = fixture.Policy("""
             <policies><inbound><set-backend-service backend-id='@(context.Request.Url.Query.GetValueOrDefault("backend", ""))'/></inbound></policies>
             """, options);
@@ -273,7 +272,7 @@ public sealed class PolicyCompositionTests
             return path;
         }
 
-        internal InboundPolicy Policy(string content, GatewayOptions? options = null) =>
+        internal InboundPolicy Policy(string content, ApimGatewayOptions? options = null) =>
             InboundPolicy.Load(Write("policy.xml", content), null, options: options);
 
         public void Dispose() => _directory.Delete(recursive: true);

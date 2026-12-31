@@ -8,6 +8,7 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="JsonSchema.Net" />
     <InternalsVisibleTo Include="GatewaySimulation.Tests" />
+    <PackageReference Include="Yarp.ReverseProxy" />
     <ProjectReference Include="../Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
   </ItemGroup>
 </Project>

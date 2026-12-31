@@ -1,3 +1,5 @@
+using System.Net;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
@@ -18,7 +20,7 @@ public sealed class GatewayTls : IDisposable
     private readonly List<IDisposable> _owned = [];
 
     /// <summary>Configures Kestrel using explicit certificates; no insecure fallback is permitted.</summary>
-    public void Configure(WebApplicationBuilder builder, GatewayOptions options)
+    public void Configure(WebApplicationBuilder builder, GatewayListenerOptions options)
     {
         var server = Own(LoadCertificate(options.ServerCertificate, options.ServerKey));
         if (options.RequireClientCertificate && string.IsNullOrWhiteSpace(options.TrustedClientCa))
@@ -45,6 +47,7 @@ public sealed class GatewayTls : IDisposable
                 endpoint.UseHttps(https =>
                 {
                     https.ServerCertificate = server;
+                    https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
                     https.ClientCertificateMode = options.RequireClientCertificate
                         ? ClientCertificateMode.RequireCertificate : ClientCertificateMode.NoCertificate;
                     if (roots is not null)
@@ -58,8 +61,9 @@ public sealed class GatewayTls : IDisposable
         });
     }
 
-    /// <summary>Configures an outgoing TLS connection with optional explicit root and client certificate.</summary>
-    public Action<SocketsHttpHandler> CreateBackendConfiguration(string? ca, string? clientCertificate, string? clientKey)
+    /// <summary>Creates an isolated outbound HTTP transport with optional explicit root and client certificate.</summary>
+    public SocketsHttpHandler CreateTransport(string? ca, string? clientCertificate, string? clientKey,
+        TimeSpan? connectTimeout = null)
     {
         var roots = string.IsNullOrWhiteSpace(ca)
             ? null : OwnRoots(ca);
@@ -67,18 +71,25 @@ public sealed class GatewayTls : IDisposable
                      string.IsNullOrWhiteSpace(clientKey)
             ? null : Own(LoadCertificate(clientCertificate, clientKey));
 
-        return handler =>
+        var handler = new SocketsHttpHandler
         {
-            if (roots is not null)
-            {
-                handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
-                    CertificateTrust.ValidateServer(certificate, chain, errors, roots);
-            }
-            if (client is not null)
-            {
-                handler.SslOptions.ClientCertificates = new X509CertificateCollection { client };
-            }
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = connectTimeout ?? Timeout.InfiniteTimeSpan
         };
+        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        if (roots is not null)
+        {
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                CertificateTrust.ValidateServer(certificate, chain, errors, roots);
+        }
+        if (client is not null)
+        {
+            handler.SslOptions.ClientCertificates = new X509CertificateCollection { client };
+        }
+        return handler;
     }
 
     /// <summary>Loads a PEM certificate and its private key.</summary>
