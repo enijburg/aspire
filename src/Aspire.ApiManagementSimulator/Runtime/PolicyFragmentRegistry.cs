@@ -1,6 +1,5 @@
 using System.Xml;
 using System.Xml.Linq;
-using Aspire.GatewaySimulators;
 using static Aspire.ApiManagementSimulator.PolicySyntax;
 
 namespace Aspire.ApiManagementSimulator;
@@ -10,7 +9,7 @@ internal sealed class PolicyFragmentRegistry
 {
     private readonly Dictionary<string, XElement> _fragments = new(StringComparer.OrdinalIgnoreCase);
 
-    internal PolicyFragmentRegistry(GatewayOptions options)
+    internal PolicyFragmentRegistry(ApimGatewayOptions options)
     {
         if (options.PolicyFragments.Count > 64) throw new InvalidOperationException("Too many policy fragments.");
         foreach (var (id, path) in options.PolicyFragments)

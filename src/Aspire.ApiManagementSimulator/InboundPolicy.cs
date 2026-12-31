@@ -1,4 +1,3 @@
-using Aspire.GatewaySimulators;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace Aspire.ApiManagementSimulator;
@@ -11,7 +10,7 @@ internal sealed class InboundPolicy(PolicyDocument document)
     internal IEnumerable<string> Describe() => _document.Describe();
 
     public static InboundPolicy Load(string? path, string? protectedHeader, TimeProvider? clock = null,
-        string? signingKeyFile = null, GatewayOptions? options = null, PolicyServices? services = null) =>
+        string? signingKeyFile = null, ApimGatewayOptions? options = null, PolicyServices? services = null) =>
         new(PolicyDocument.Load(path, protectedHeader, clock, signingKeyFile, options, services));
 
     // Test/standalone inbound execution surface; typed outcomes are used by slices.

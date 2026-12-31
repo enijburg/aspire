@@ -23,14 +23,16 @@ internal sealed class AffinityCookies(string pool, string settings, string cooki
         // Register after selection: backend response headers are copied before this callback.
         context.Response.OnStarting(() =>
         {
-            // Custom error pages and failed proxy requests must not pin clients to a failed member.
-            if (context.Response.StatusCode >= 500) return Task.CompletedTask;
-            // Do not allow backend-supplied cookies to impersonate gateway-managed affinity cookies.
+            // Always strip gateway-owned names, including on backend error responses.
             var headers = context.Response.Headers;
             if (headers.TryGetValue("Set-Cookie", out var values))
-                headers["Set-Cookie"] = new Microsoft.Extensions.Primitives.StringValues(values.Where(value =>
-                    value is not null && !value.StartsWith(cookieName + "=", StringComparison.OrdinalIgnoreCase) &&
-                    !value.StartsWith(cookieName + "CORS=", StringComparison.OrdinalIgnoreCase)).ToArray());
+            {
+                var forwarded = values.Where(value => value is not null && !IsGatewayCookie(value)).ToArray();
+                if (forwarded.Length == 0) headers.Remove("Set-Cookie");
+                else headers["Set-Cookie"] = new Microsoft.Extensions.Primitives.StringValues(forwarded);
+            }
+            // Custom error pages and failed proxy requests must not pin clients to a failed member.
+            if (context.Response.StatusCode >= 500) return Task.CompletedTask;
             context.Response.Cookies.Append(cookieName, token, new CookieOptions
             {
                 Path = "/", HttpOnly = true, Secure = context.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true
@@ -42,5 +44,14 @@ internal sealed class AffinityCookies(string pool, string settings, string cooki
                 });
             return Task.CompletedTask;
         });
+    }
+
+    private bool IsGatewayCookie(string value)
+    {
+        var separator = value.IndexOf('=');
+        if (separator <= 0) return false;
+        var name = value.AsSpan(0, separator).Trim();
+        return name.Equals(cookieName, StringComparison.OrdinalIgnoreCase) ||
+            name.Equals(cookieName + "CORS", StringComparison.OrdinalIgnoreCase);
     }
 }

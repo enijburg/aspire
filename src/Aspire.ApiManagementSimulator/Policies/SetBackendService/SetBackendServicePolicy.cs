@@ -1,5 +1,4 @@
 using System.Xml.Linq;
-using Aspire.GatewaySimulators;
 using static Aspire.ApiManagementSimulator.PolicySyntax;
 
 namespace Aspire.ApiManagementSimulator;
@@ -12,7 +11,7 @@ internal static class SetBackendServicePolicy
         Empty(element);
         return Required(element, "base-url");
     }
-    internal static Func<HttpContext, Task<PolicyOutcome>> CompileNamed(XElement element, GatewayOptions options,
+    internal static Func<HttpContext, Task<PolicyOutcome>> CompileNamed(XElement element, ApimGatewayOptions options,
         PolicyExpressions expressions)
     {
         Attributes(element, "backend-id");

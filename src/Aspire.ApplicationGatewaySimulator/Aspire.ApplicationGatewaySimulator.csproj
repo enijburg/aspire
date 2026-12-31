@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="GatewaySimulation.Tests" />
+    <PackageReference Include="Yarp.ReverseProxy" />
     <ProjectReference Include="../Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
   </ItemGroup>
 </Project>

@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -11,17 +10,8 @@ internal static class BackendTransport
 {
     internal static SocketsHttpHandler Create(GatewayTls tls, BackendSettingsOptions settings, string? sni)
     {
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            UseProxy = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = TimeSpan.FromSeconds(settings.TimeoutSeconds)
-        };
-        handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
-        tls.CreateBackendConfiguration(settings.TrustedCa, settings.SimulatorClientCertificate,
-            settings.SimulatorClientKey)(handler);
+        var handler = tls.CreateTransport(settings.TrustedCa, settings.SimulatorClientCertificate,
+            settings.SimulatorClientKey, TimeSpan.FromSeconds(settings.TimeoutSeconds));
         if (sni is not null)
         {
             // The HTTP Host header and TLS SNI are independently configurable. An

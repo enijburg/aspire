@@ -86,8 +86,8 @@ data plane; the expected 403 for a peer without a synthetic identity denotes rea
 
 ## Scope
 
-Local data-plane behavior only: no Azure control-plane provisioning, WAF,
-full policy language, revocation service or production network simulation.
+Local data-plane behavior only: no Azure control-plane provisioning, managed WAF
+rule sets, full policy language, online revocation service or production network simulation.
 The feature intentionally does not use App Model v2.
 
 
@@ -95,8 +95,11 @@ The feature intentionally does not use App Model v2.
 
 APIM compiles policy XML once into ordered vertical policy slices: each slice
 owns parsing, validation and execution. Shared XML syntax, expression parsing
-and policy dispatch are kept small; shared Kestrel/YARP transport code remains
-independent of APIM policies. Tests cover both RSA and the DevJwt factory's
+and policy dispatch are kept small. Each simulator owns its configuration,
+startup, YARP forwarding and feature execution. The shared core contains only
+cross-simulator primitives: certificate trust, TLS listener and outbound transport,
+synthetic identity, health-plane isolation and telemetry. Both runtime projects
+reference YARP directly; the shared core does not depend on it. Tests cover both RSA and the DevJwt factory's
 HS256 tokens, rejected unmatched routes without quota consumption, and the
 explicit HTTP-development opt-in. The AppHost-managed tests set the explicit
 execution marker; direct tests own their AppHost. Local-only images and NuGet
@@ -108,6 +111,22 @@ instructions and start the tests resource in the Aspire dashboard for the
 AppHost-mode qualification. Linux CI runs the standalone integration tests;
 Windows/dashboard interactive qualification remains a separate manual check.
 
+
+## Architecture review and consolidation
+
+| Finding | Resolution |
+| --- | --- |
+| APIM startup and policy-specific options lived in the shared runtime. | APIM owns its runtime, configuration validation and options. Application Gateway retains its named topology and feature slices; the fixture binds listener-only settings. |
+| Outbound HTTP/TLS defaults were duplicated across forwarding, probing and secondary policy calls. | The shared transport factory disables automatic redirects, proxy discovery, cookies and decompression and explicitly enables TLS 1.2/1.3. Trust and client certificates remain explicit per transport, with APIM secondary endpoints independently configured. |
+| A backend error could return affinity cookies under gateway-owned names. | The affinity slice removes those names on both success and failure; it issues its own cookies only for responses below HTTP 500 and preserves unrelated application cookies. |
+
+The hosting resources, environment configuration shape and policy XML are
+unchanged. No legacy internal runtime entry point or option aliases are retained.
+The regression suite verifies APIM configuration binding, shared transport
+settings, affinity ownership on HTTP success and failure, and the existing
+end-to-end synthetic mTLS chain. Azure-service fidelity remains bounded by the
+documented supported policy/topology subsets; the synthetic conformance
+comparison is not evidence of live Azure parity.
 
 ## Synthetic policy lifecycle qualification
 

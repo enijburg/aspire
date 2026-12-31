@@ -758,6 +758,26 @@ public sealed class GatewayChainTests
     }
 
     [TracedTestMethod]
+    public async Task GatewayV2_OnlyGatewayCanIssueAffinityCookies()
+    {
+        await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);
+        using var success = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-affinity-cookie");
+        Assert.AreEqual(HttpStatusCode.OK, success.StatusCode);
+        var cookies = success.Headers.GetValues("Set-Cookie").ToArray();
+        Assert.AreEqual(3, cookies.Length);
+        Assert.IsTrue(cookies.Any(value => value.StartsWith("SyntheticApplication=synthetic-value", StringComparison.Ordinal)));
+        Assert.IsTrue(cookies.Any(value => value.StartsWith("ApplicationGatewayAffinity=", StringComparison.Ordinal)));
+        Assert.IsTrue(cookies.Any(value => value.StartsWith("ApplicationGatewayAffinityCORS=", StringComparison.Ordinal)));
+        Assert.IsFalse(cookies.Any(value => value.Contains("synthetic-spoof", StringComparison.Ordinal)));
+
+        using var failure = await SendV2Async("v2-alpha", "strict.synthetic.test", "/synthetic-backend-error");
+        Assert.AreEqual(HttpStatusCode.BadGateway, failure.StatusCode);
+        var failureCookies = failure.Headers.GetValues("Set-Cookie").ToArray();
+        Assert.AreEqual(1, failureCookies.Length);
+        Assert.IsTrue(failureCookies[0].StartsWith("SyntheticApplication=synthetic-value", StringComparison.Ordinal));
+    }
+
+    [TracedTestMethod]
     public async Task GatewayV2_WafPolicyPrecedenceAndDetection()
     {
         await WaitForV2Async("v2-alpha", "strict.synthetic.test", "/ready", HttpStatusCode.OK);

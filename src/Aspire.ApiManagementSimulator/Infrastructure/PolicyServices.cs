@@ -25,7 +25,7 @@ internal sealed class PolicyServices : IAsyncDisposable
     private readonly SimulatedManagedIdentity? _identity;
     private readonly bool _allowHttp;
 
-    internal PolicyServices(GatewayOptions options, TimeProvider clock)
+    internal PolicyServices(ApimGatewayOptions options, TimeProvider clock)
     {
         _allowHttp = options.AllowInsecurePolicyHttp;
         _destinations = options.PolicyEndpoints.Values.Select(value => ParseDestination(value, _allowHttp)).ToArray();
@@ -34,23 +34,18 @@ internal sealed class PolicyServices : IAsyncDisposable
                 || !string.IsNullOrEmpty(options.PolicyRequestKey)))
             throw new InvalidOperationException("Plaintext policy destinations cannot share TLS credentials.");
         _identity = SimulatedManagedIdentity.Create(options, clock);
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            UseProxy = false,
-            MaxConnectionsPerServer = 16,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
-        };
+        SocketsHttpHandler? handler = null;
         try
         {
-            _tls.CreateBackendConfiguration(options.PolicyRequestCa, options.PolicyRequestCertificate,
-                options.PolicyRequestKey)(handler);
+            handler = _tls.CreateTransport(options.PolicyRequestCa, options.PolicyRequestCertificate,
+                options.PolicyRequestKey);
+            handler.MaxConnectionsPerServer = 16;
+            handler.PooledConnectionLifetime = TimeSpan.FromMinutes(2);
             _client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         }
         catch
         {
-            handler.Dispose();
+            handler?.Dispose();
             _tls.Dispose();
             throw;
         }
@@ -162,7 +157,7 @@ internal sealed class PolicyServices : IAsyncDisposable
     private sealed class SimulatedManagedIdentity(
         string issuer, string subject, HashSet<string> audiences, SymmetricSecurityKey key, TimeProvider clock)
     {
-        internal static SimulatedManagedIdentity? Create(GatewayOptions options, TimeProvider clock)
+        internal static SimulatedManagedIdentity? Create(ApimGatewayOptions options, TimeProvider clock)
         {
             if (options.ManagedIdentitySigningKeyFile is null && options.ManagedIdentityIssuer is null &&
                 options.ManagedIdentitySubject is null && options.ManagedIdentityAudiences is null) return null;

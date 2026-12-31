@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Aspire.ApiManagementSimulator;
-using Aspire.GatewaySimulators;
 using Microsoft.AspNetCore.Http;
 
 namespace GatewaySimulation.Tests;
@@ -217,13 +216,13 @@ public sealed class ValidateContentTests
     private sealed class Fixture : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("synthetic-content-");
-        private readonly GatewayOptions _options;
+        private readonly ApimGatewayOptions _options;
 
         internal Fixture(string schema)
         {
             var path = Path.Combine(_directory.FullName, "schema.json");
             File.WriteAllText(path, schema);
-            _options = new GatewayOptions { PolicySchemaFiles = new() { ["synthetic"] = path },
+            _options = new ApimGatewayOptions { PolicySchemaFiles = new() { ["synthetic"] = path },
                 DefaultPolicySchema = "synthetic" };
         }
 

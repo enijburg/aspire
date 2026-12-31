@@ -1,5 +1,4 @@
 using System.Xml.Linq;
-using Aspire.GatewaySimulators;
 using static Aspire.ApiManagementSimulator.PolicySyntax;
 
 namespace Aspire.ApiManagementSimulator;
@@ -19,12 +18,12 @@ internal sealed class PolicyDocument
     private readonly PolicyServices? _services;
     private readonly PolicyOperationResolver _operations = new();
     private readonly PolicyFragmentRegistry _fragments;
-    private readonly GatewayOptions _options;
+    private readonly ApimGatewayOptions _options;
     private readonly Dictionary<string, PolicyApiOptions> _operationApis = new(StringComparer.OrdinalIgnoreCase);
     private string _scopeName = "global";
     private int _policyCount;
 
-    private PolicyDocument(TimeProvider clock, string? signingKeyFile, GatewayOptions options, PolicyServices? services)
+    private PolicyDocument(TimeProvider clock, string? signingKeyFile, ApimGatewayOptions options, PolicyServices? services)
     {
         _options = options;
         _fragments = new PolicyFragmentRegistry(options);
@@ -65,7 +64,7 @@ internal sealed class PolicyDocument
         Sections.ToDictionary(section => section, _ => new PolicyPipeline(), StringComparer.Ordinal);
 
     internal static PolicyDocument Load(string? path, string? protectedHeader, TimeProvider? clock = null,
-        string? signingKeyFile = null, GatewayOptions? options = null, PolicyServices? services = null)
+        string? signingKeyFile = null, ApimGatewayOptions? options = null, PolicyServices? services = null)
     {
         options ??= new();
         var policy = new PolicyDocument(clock ?? TimeProvider.System, signingKeyFile, options, services);
