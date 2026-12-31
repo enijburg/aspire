@@ -1,6 +1,6 @@
 # Aspire
 
-This solution targets Aspire 17.0 and .NET 10. It demonstrates Aspire hosting setups with custom extensions where the platform does not provide equivalent functionality.
+This solution targets Aspire 17.0.2 and .NET 10. It demonstrates Aspire hosting setups with custom extensions where the platform does not provide equivalent functionality.
 
 Install the matching [Aspire CLI](https://aspire.dev/get-started/install-cli/) before building or running the AppHosts.
 
@@ -25,6 +25,8 @@ secondary requests, and response/error stages:
 - [Aspire.Hosting.ApplicationGatewaySimulator](src/Aspire.Hosting.ApplicationGatewaySimulator/README.md)
 - [Aspire.Hosting.ApiManagementSimulator](src/Aspire.Hosting.ApiManagementSimulator/README.md)
 - [GatewaySimulation playground](playground/GatewaySimulation/README.md)
+- [Gateway release readiness and qualification](docs/gateway-release-readiness.md)
+- [Synthetic gateway conformance contracts](scripts/conformance/README.md)
 
 The playground builds the container images from source, creates fresh test
 certificates and runs the same MSTest tests inside or outside Aspire. Docker is

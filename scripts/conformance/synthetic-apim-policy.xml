@@ -1,0 +1,27 @@
+<policies>
+  <inbound>
+    <check-header name="X-Synthetic-Client" failed-check-httpcode="403"
+                  failed-check-error-message="Synthetic request rejected." ignore-case="false">
+      <value>synthetic-allowed</value>
+    </check-header>
+    <choose>
+      <when condition='@(context.Request.Method == "GET")'>
+        <return-response>
+          <set-status code="200" reason="OK" />
+          <set-header name="X-Synthetic-Contract" exists-action="override"><value>local</value></set-header>
+          <set-body>synthetic-ready</set-body>
+        </return-response>
+      </when>
+    </choose>
+    <rewrite-uri template="/synthetic-body" copy-unmatched-params="false" />
+  </inbound>
+  <backend>
+    <forward-request />
+  </backend>
+  <outbound>
+    <set-header name="X-Synthetic-Contract" exists-action="override"><value>outbound</value></set-header>
+  </outbound>
+  <on-error>
+    <set-header name="X-Synthetic-Contract" exists-action="override"><value>on-error</value></set-header>
+  </on-error>
+</policies>

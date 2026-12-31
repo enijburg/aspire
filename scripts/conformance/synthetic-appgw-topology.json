@@ -1,0 +1,22 @@
+{
+  "tlsPolicy": "synthetic-modern",
+  "tlsPolicies": {
+    "synthetic-modern": {"policyType":"Predefined","policyName":"AppGwSslPolicy20220101S"}
+  },
+  "listeners": {
+    "synthetic": {
+      "protocol":"Https","authentication":"Strict","certificate":"/synthetic/appgw.pem",
+      "key":"/synthetic/appgw.key","trustedCa":"/synthetic/ca.pem","wafPolicy":"strict"
+    }
+  },
+  "backendPools": {"synthetic":{"destinations":{"primary":"https://synthetic-backend:8443"}}},
+  "backendSettings": {"synthetic":{"hostSelection":"BackendAddress","trustedCa":"/synthetic/ca.pem","probe":"ready"}},
+  "healthProbes": {"ready":{"path":"/ready","host":"synthetic-backend","intervalSeconds":1,"timeoutSeconds":2,"unhealthyThreshold":1}},
+  "routingRules": {
+    "synthetic": {
+      "listener":"synthetic","priority":100,"pool":"synthetic","settings":"synthetic",
+      "paths":[{"patterns":["/synthetic-detection/*"],"pool":"synthetic","settings":"synthetic","wafPolicy":"detection"}]
+    }
+  },
+  "wafPolicyFiles":{"strict":"/synthetic/strict.json","detection":"/synthetic/detection.json"}
+}

@@ -104,12 +104,13 @@ HS256 tokens, rejected unmatched routes without quota consumption, and the
 explicit HTTP-development opt-in. The AppHost-managed tests set the explicit
 execution marker; direct tests own their AppHost. Local-only images and NuGet
 packages share a version. Run the package qualification on Linux with
-`bash scripts/Validate-GatewayPackages.sh` from the repository root.
+`bash scripts/Validate-GatewayPackages.sh /tmp/synthetic-gateway-release` from the repository root. See the [release-readiness checklist](../../docs/gateway-release-readiness.md).
 
 Windows with Docker Desktop Linux containers: run the existing playground
 instructions and start the tests resource in the Aspire dashboard for the
-AppHost-mode qualification. Linux CI runs the standalone integration tests;
-Windows/dashboard interactive qualification remains a separate manual check.
+AppHost-mode qualification. Linux CI runs the standalone integration tests and both synthetic image contracts.
+Windows CI builds the solution and runs non-container gateway tests; Windows
+Docker Desktop/dashboard interactive qualification remains a separate manual check.
 
 
 ## Architecture review and consolidation

@@ -7,12 +7,13 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from compare_application_gateway import MANIFEST, compare, endpoint, observe, passed
+from compare_gateways import MANIFESTS, compare, endpoint, observe, passed
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(403 if self.headers.get("X-Synthetic-Waf") else 200)
+        self.send_header("X-Synthetic-Contract", "local")
         self.end_headers()
 
     def do_POST(self):
@@ -27,10 +28,14 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 
 class ConformanceTests(unittest.TestCase):
     def test_manifest_and_origin_validation(self):
-        cases = json.loads(MANIFEST.read_text())
-        self.assertEqual(len(cases), len({case["name"] for case in cases}))
+        for manifest in MANIFESTS.values():
+            cases = json.loads(manifest.read_text())
+            self.assertTrue(cases)
+            self.assertEqual(len(cases), len({case["name"] for case in cases}))
+            self.assertTrue(all(case["name"].startswith("synthetic-") and case["path"].startswith("/")
+                                for case in cases))
         self.assertEqual(("localhost", 8443), endpoint("https://localhost:8443"))
-        for invalid in ("http://localhost", "https://user:pass@localhost", "https://localhost/path"):
+        for invalid in ("http://localhost", "https://user:pass@localhost", "https://@localhost", "https://localhost/path", "https://localhost:0", "https://localhost:999999"):
             with self.assertRaises(argparse.ArgumentTypeError):
                 endpoint(invalid)
         self.assertFalse(passed({"status": 200}, {"error": "CertificateVerificationFailed"}))
@@ -51,12 +56,21 @@ class ConformanceTests(unittest.TestCase):
                 try:
                     origin = ("localhost", server.server_port)
                     cases = [
-                        {"name":"synthetic-ready","method":"GET","path":"/ready","status":200},
+                        {"name":"synthetic-ready","method":"GET","path":"/ready","status":200,
+                         "expectedHeaders":{"X-Synthetic-Contract":"local"}},
                         {"name":"synthetic-denied","method":"GET","path":"/ready","headers":{"X-Synthetic-Waf":"synthetic-block"},"status":403},
                         {"name":"synthetic-echo","method":"POST","path":"/synthetic-body","body":"synthetic+value","expectedBody":"synthetic+value","status":200},
                     ]
                     result = compare(cases, origin, origin, (cert, None, None), (cert, None, None))
                     self.assertTrue(all(row["passed"] for row in result))
+                    local_only = compare(cases, origin, None, (cert, None, None), (None, None, None))
+                    self.assertTrue(all(row["passed"] and "azure" not in row for row in local_only))
+                    cases[0]["expectedHeaders"]["X-Synthetic-Contract"] = "synthetic-wrong"
+                    mismatch = compare(cases[:1], origin, None, (cert, None, None), (None, None, None))[0]
+                    self.assertFalse(mismatch["passed"])
+                    self.assertFalse(mismatch["simulator"]["headersMatch"])
+                    self.assertNotIn("synthetic-wrong", json.dumps(mismatch))
+                    cases[0]["expectedHeaders"]["X-Synthetic-Contract"] = "local"
                     cases[0]["status"] = 403
                     self.assertFalse(compare(cases[:1], origin, origin, (cert, None, None), (cert, None, None))[0]["passed"])
                     self.assertEqual({"error": "CertificateVerificationFailed"},

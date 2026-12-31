@@ -1,0 +1,7 @@
+[
+  {"name":"synthetic-missing-header","method":"GET","path":"/contract/ready","status":403,"expectedHeaders":{"X-Synthetic-Contract":"on-error"}},
+  {"name":"synthetic-invalid-header","method":"GET","path":"/contract/ready","headers":{"X-Synthetic-Client":"synthetic-invalid"},"status":403,"expectedHeaders":{"X-Synthetic-Contract":"on-error"}},
+  {"name":"synthetic-short-circuit","method":"GET","path":"/contract/ready","headers":{"X-Synthetic-Client":"synthetic-allowed"},"status":200,"expectedBody":"synthetic-ready","expectedHeaders":{"X-Synthetic-Contract":"local"}},
+  {"name":"synthetic-echo","method":"POST","path":"/contract/echo","headers":{"X-Synthetic-Client":"synthetic-allowed","Content-Type":"text/plain"},"body":"synthetic+value%2B","status":200,"expectedBody":"synthetic+value%2B","expectedHeaders":{"X-Synthetic-Contract":"outbound"}},
+  {"name":"synthetic-rejected-post","method":"POST","path":"/contract/echo","headers":{"Content-Type":"text/plain"},"body":"synthetic-rejected","status":403,"expectedHeaders":{"X-Synthetic-Contract":"on-error"}}
+]
