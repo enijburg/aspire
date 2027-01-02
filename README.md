@@ -32,6 +32,16 @@ required for the gateway playground and its integration tests. No Azure resource
 production credential is required. These are behavioral test simulators, not Azure
 service replacements.
 
+## Aspire.Hosting.Ssms
+
+Adds an **Open in SSMS** dashboard command for a local SQL database resource.
+The Windows-targeted integration automates SQL authentication and verifies the selected
+query database without using the clipboard or passing passwords on the command line.
+The portable target omits the command.
+
+See [Aspire.Hosting.Ssms](src/Aspire.Hosting.Ssms/README.md) for setup, usage and
+interactive Windows acceptance.
+
 ## Aspire.Testing.MSTest
 
 A reusable library providing `AspireIntegrationTestHost` — an `IHost` implementation with a fluent builder API for Aspire integration tests. It supports dual-mode execution:

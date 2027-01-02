@@ -34,3 +34,17 @@ jobs:
         run: python3 -m unittest discover -s scripts/conformance -v
       - name: Validate gateway packages and local image tags
         run: bash scripts/Validate-GatewayPackages.sh
+
+  validate-ssms-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+      - name: Compile the Windows UI Automation integration
+        run: dotnet build src/Aspire.Hosting.Ssms/Aspire.Hosting.Ssms.csproj
+      - name: Run focused SSMS policy tests
+        run: dotnet test --project tests/Aspire.Hosting.Ssms.Tests/Aspire.Hosting.Ssms.Tests.csproj
+
