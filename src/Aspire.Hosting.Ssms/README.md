@@ -25,13 +25,13 @@ using Aspire.Hosting.Ssms;
 var builder = DistributedApplication.CreateBuilder(args);
 var sql = builder.AddSqlServer("sql");
 var database = sql.AddDatabase("synthetic-db")
-    .WithOpenSsms();
+    .WithSsmsCommand();
 
 builder.Build().Run();
 ```
 
 By default the integration discovers SSMS 22 or later under Program Files. If needed, use
-`WithOpenSsms(ssmsPath: @"C:\Program Files\Microsoft SQL Server Management Studio 22\Release\Common7\IDE\SSMS.exe")`.
+`WithSsmsCommand(ssmsPath: @"C:\Program Files\Microsoft SQL Server Management Studio 22\Release\Common7\IDE\SSMS.exe")`.
 Select **Open in SSMS** from the running database's dashboard menu. The operation runs on
 the AppHost machine, not in the dashboard browser.
 
@@ -98,3 +98,4 @@ This integration is a best-effort adapter for the SSMS 22 English dialog family.
 Later major versions, different locales and other dialog variants require separate live
 acceptance. On an unsupported or ambiguous UI, automation fails closed; finish manually
 in the launched SSMS window if appropriate.
+

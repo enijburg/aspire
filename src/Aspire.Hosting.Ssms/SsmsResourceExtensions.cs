@@ -13,7 +13,7 @@ public static class SsmsResourceExtensions
     /// <param name="builder">The SQL Server database resource builder.</param>
     /// <param name="ssmsPath">Optional absolute path to a developer-trusted SSMS 22 or later installation.</param>
     /// <returns>The database resource builder, for chaining.</returns>
-    public static IResourceBuilder<SqlServerDatabaseResource> WithOpenSsms(
+    public static IResourceBuilder<SqlServerDatabaseResource> WithSsmsCommand(
         this IResourceBuilder<SqlServerDatabaseResource> builder, string? ssmsPath = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -28,3 +28,4 @@ public static class SsmsResourceExtensions
         return builder;
     }
 }
+
