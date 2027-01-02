@@ -11,7 +11,7 @@ public static class SsmsResourceExtensions
     /// Use the Windows target of this package for interactive automation.
     /// </summary>
     /// <param name="builder">The SQL Server database resource builder.</param>
-    /// <param name="ssmsPath">Optional absolute path to a developer-trusted SSMS 22 or later installation.</param>
+    /// <param name="ssmsPath">Optional absolute path to a developer-trusted SSMS 22 installation.</param>
     /// <returns>The database resource builder, for chaining.</returns>
     public static IResourceBuilder<SqlServerDatabaseResource> WithSsmsCommand(
         this IResourceBuilder<SqlServerDatabaseResource> builder, string? ssmsPath = null)
@@ -22,7 +22,7 @@ public static class SsmsResourceExtensions
         if (!builder.ApplicationBuilder.ExecutionContext.IsPublishMode
             && OperatingSystem.IsWindows()
             && Environment.UserInteractive)
-            return SsmsCommand.Register(builder, ssmsPath);
+            return OpenSsmsHandler.Register(builder, ssmsPath);
 #endif
 
         return builder;

@@ -26,15 +26,20 @@ internal sealed record SsmsConnectionTarget(
         var separator = name.IndexOf(" (", StringComparison.Ordinal);
         return separator > 0
             && MatchesEndpoint(name[..separator])
-            && name.EndsWith($" - {Login})", StringComparison.OrdinalIgnoreCase);
+            && name.EndsWith($" - {Login})", StringComparison.Ordinal);
     }
 
     private static string WithoutTcpPrefix(string endpoint) =>
         endpoint.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase) ? endpoint[4..] : endpoint;
 }
 
-internal sealed class SsmsUiAutomationException(string message) : InvalidOperationException(message)
+internal sealed class SsmsUiAutomationException(
+    string message, SsmsFailureCode code = SsmsFailureCode.Automation) : InvalidOperationException(message)
 {
+    internal SsmsFailureCode Code { get; } = code;
+
+    internal SsmsUiAutomationException AtStage(SsmsFailureCode stage) =>
+        Code == SsmsFailureCode.Automation ? new SsmsUiAutomationException(Message, stage) : this;
 }
 
 internal sealed class ResolvedSsmsConnection(SsmsConnectionTarget target, string? password)

@@ -148,6 +148,7 @@ public sealed class SsmsConnectionTests
     [DataRow("tcp:127.0.0.1,14330 (SQL Server 17.0 - synthetic-user)", true)]
     [DataRow("127.0.0.1,14331 (SQL Server 17.0 - synthetic-user)", false)]
     [DataRow("127.0.0.1,14330 (SQL Server 17.0 - different-user)", false)]
+    [DataRow("127.0.0.1,14330 (SQL Server 17.0 - SYNTHETIC-USER)", false)]
     [DataRow("127.0.0.1,14330", false)]
     public void ObjectExplorerIdentity_RequiresExactEndpointAndLogin(string displayName, bool expected)
     {

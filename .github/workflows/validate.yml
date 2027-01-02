@@ -45,6 +45,6 @@ jobs:
           dotnet-version: '10.x'
       - name: Compile the Windows UI Automation integration
         run: dotnet build src/Aspire.Hosting.Ssms/Aspire.Hosting.Ssms.csproj
-      - name: Run focused SSMS policy tests
-        run: dotnet test --project tests/Aspire.Hosting.Ssms.Tests/Aspire.Hosting.Ssms.Tests.csproj
+      - name: Run Windows-targeted SSMS workflow and policy tests
+        run: dotnet test --project tests/Aspire.Hosting.Ssms.Tests/Aspire.Hosting.Ssms.Tests.csproj --framework net10.0-windows
 
