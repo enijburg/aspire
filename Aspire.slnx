@@ -23,6 +23,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Aspire.Hosting.Groups/Aspire.Hosting.Groups.csproj" />
+    <Project Path="src/Aspire.Hosting.Ssms/Aspire.Hosting.Ssms.csproj" />
     <Project Path="src/Aspire.Hosting.DevJwt/Aspire.Hosting.DevJwt.csproj" />
     <Project Path="src/Aspire.Testing.MSTest/Aspire.Testing.MSTest.csproj" />
     <Project Path="src/Aspire.GatewaySimulators.Core/Aspire.GatewaySimulators.Core.csproj" />
@@ -30,5 +31,8 @@
     <Project Path="src/Aspire.ApiManagementSimulator/Aspire.ApiManagementSimulator.csproj" />
     <Project Path="src/Aspire.Hosting.ApplicationGatewaySimulator/Aspire.Hosting.ApplicationGatewaySimulator.csproj" />
     <Project Path="src/Aspire.Hosting.ApiManagementSimulator/Aspire.Hosting.ApiManagementSimulator.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Aspire.Hosting.Ssms.Tests/Aspire.Hosting.Ssms.Tests.csproj" />
   </Folder>
 </Solution>
